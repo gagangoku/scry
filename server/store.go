@@ -3,11 +3,9 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -15,9 +13,11 @@ import (
 )
 
 // State is everything the server keeps besides the spooled session data:
-// users (with their projects and payments) and sign-in sessions. It lives in
-// <dataDir>/state.json, rewritten atomically. Tokens (project ingest tokens,
-// browser cookies, device tokens) are stored only as SHA-256 hashes.
+// users (with their projects and subscription) and sign-in sessions, held
+// in memory and persisted to SQLite (db.go). Tokens (project ingest tokens,
+// browser cookies, device tokens) are stored only as SHA-256 hashes. The
+// JSON tags are the API's /me shape and the format of the pre-SQLite
+// state.json, which is imported once.
 type State struct {
 	Users    map[string]*User    `json:"users"`
 	Sessions map[string]*Session `json:"sessions"`
@@ -87,11 +87,11 @@ type projectRef struct {
 }
 
 type Store struct {
-	mu     sync.Mutex
-	path   string
-	state  State
-	tokens map[string]projectRef // project token hash -> project
-	dirty  bool
+	mu         sync.Mutex
+	db         *sql.DB
+	state      State
+	tokens     map[string]projectRef // project token hash -> project
+	dirtyUsers map[string]bool       // counters changed since the last Flush
 }
 
 func hashToken(t string) string {
@@ -105,72 +105,6 @@ func newToken(prefix string) string {
 		panic(err)
 	}
 	return prefix + base64.RawURLEncoding.EncodeToString(b)
-}
-
-func LoadStore(dataDir string) (*Store, error) {
-	s := &Store{path: filepath.Join(dataDir, "state.json")}
-	b, err := os.ReadFile(s.path)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	if len(b) > 0 {
-		if err := json.Unmarshal(b, &s.state); err != nil {
-			return nil, err
-		}
-	}
-	if s.state.Users == nil {
-		s.state.Users = map[string]*User{}
-	}
-	if s.state.Sessions == nil {
-		s.state.Sessions = map[string]*Session{}
-	}
-	s.tokens = map[string]projectRef{}
-	for _, u := range s.state.Users {
-		if u.Projects == nil {
-			u.Projects = map[string]*Project{}
-		}
-		for name, p := range u.Projects {
-			s.tokens[p.TokenHash] = projectRef{u.ID, name}
-		}
-	}
-	return s, nil
-}
-
-// saveLocked writes state.json; call with mu held.
-func (s *Store) saveLocked() error {
-	now := time.Now()
-	for h, sess := range s.state.Sessions {
-		if sess.ExpiresAt.Before(now) {
-			delete(s.state.Sessions, h)
-		}
-	}
-	b, err := json.MarshalIndent(s.state, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return err
-	}
-	s.dirty = false
-	return nil
-}
-
-// Flush saves if anything changed since the last save (usage counters are
-// saved this way, not on every ingest).
-func (s *Store) Flush() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.dirty {
-		return nil
-	}
-	return s.saveLocked()
 }
 
 var (

@@ -6,8 +6,8 @@
 //
 // Environment:
 //
-//	PORT, HOST                     listen address (9999, 0.0.0.0)
-//	SCRY_DATA_DIR                  state.json and the spool (/data)
+//	PORT, HOST                     listen address (9999; no HOST: all interfaces, IPv4 and IPv6)
+//	SCRY_DATA_DIR                  scry.db (SQLite: users, projects, sessions) and the spool (/data)
 //	SCRY_PUBLIC_DIR                landing/account pages, favicons (./public)
 //	SCRY_PLUGIN_DIR                claude-chat-logger/ for GET /plugin
 //	SCRY_GOOGLE_CLIENT_ID          OAuth client of the /app page (required)
@@ -65,6 +65,20 @@ func findDir(name string) string {
 }
 
 func main() {
+	// scry-server backup <db> <copy>: a consistent copy of a live database
+	// (the backup CronJob runs this next to the server; see deploy/).
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		if len(os.Args) != 4 {
+			log.Fatal("usage: scry-server backup <scry.db> <copy.db>")
+		}
+		if err := BackupDB(os.Args[2], os.Args[3]); err != nil {
+			log.Fatalf("scry: backup: %v", err)
+		}
+		if info, err := os.Stat(os.Args[3]); err == nil {
+			log.Printf("scry: backed up %s to %s (%d bytes, integrity ok)", os.Args[2], os.Args[3], info.Size())
+		}
+		return
+	}
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	web := os.Getenv("SCRY_GOOGLE_CLIENT_ID")
 	if web == "" {
@@ -101,7 +115,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("scry: %v", err)
 	}
-	addr := net.JoinHostPort(env("HOST", "0.0.0.0"), env("PORT", "9999"))
+	// No HOST: every interface, IPv4 and IPv6, so http://localhost works
+	// whether the client resolves it to 127.0.0.1 or ::1 (macOS tries both).
+	addr := net.JoinHostPort(os.Getenv("HOST"), env("PORT", "9999"))
 	hs := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
 		sig := make(chan os.Signal, 1)

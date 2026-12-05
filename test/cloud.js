@@ -276,6 +276,15 @@ async function until(fn, what, ms = 10000) {
   assert.strictEqual((await fetch(`${serverUrl}/me`, { headers: { authorization: `Bearer ${token}` } })).status, 401);
   assert.ok(!fs.existsSync(path.join(appDir, 'account.json')));
 
+  // An unreachable server is reported with the step and the reason, not a
+  // bare "fetch failed" (the app showed only that before)
+  const closedPort = await new Promise((resolve) => { const t = http.createServer().listen(0, '127.0.0.1', () => { const p = t.address().port; t.close(() => resolve(p)); }); });
+  const offline = new Cloud({
+    serverUrl: `http://127.0.0.1:${closedPort}`, dataDir, appDir: path.join(tmp, 'mac', 'app2'), oauth, secrets,
+    deviceName: 'Test Mac', openUrl: async () => {},
+  });
+  await assert.rejects(offline.action('signin'), new RegExp(`^Error: scry server: could not reach 127\\.0\\.0\\.1:${closedPort} \\(ECONNREFUSED`));
+
   cloud.stop();
   for (const s of [ui, google, drive]) s.close();
   proc.kill();

@@ -93,8 +93,12 @@ func NewServer(cfg Config) (*Server, error) {
 
 // Close stops the background saver and saves pending changes.
 func (s *Server) Close() error {
-	s.stopOnce.Do(func() { close(s.stop) })
-	return s.store.Flush()
+	var err error
+	s.stopOnce.Do(func() {
+		close(s.stop)
+		err = s.store.Close()
+	})
+	return err
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
@@ -343,12 +347,18 @@ func (s *Server) handleGoogle(w http.ResponseWriter, r *http.Request) {
 			device = device[:100]
 		}
 		token = newToken(deviceTokenPfx)
-		s.store.state.Sessions[hashToken(token)] = &Session{UserID: uid, ExpiresAt: now.Add(deviceTokenTTL), Device: device}
 	} else {
 		token = newToken("")
-		s.store.state.Sessions[hashToken(token)] = &Session{UserID: uid, ExpiresAt: now.Add(webSessionTTL)}
 	}
-	err = s.store.saveLocked()
+	sess := &Session{UserID: uid, ExpiresAt: now.Add(webSessionTTL), Device: device}
+	if device != "" {
+		sess.ExpiresAt = now.Add(deviceTokenTTL)
+	}
+	// The user row first: the session refers to it.
+	err = s.store.saveUserLocked(u)
+	if err == nil {
+		err = s.store.addSessionLocked(hashToken(token), sess)
+	}
 	me := s.describeLocked(u)
 	s.store.mu.Unlock()
 	if err != nil {
@@ -376,8 +386,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if token != "" {
 		s.store.mu.Lock()
 		if _, ok := s.store.state.Sessions[hashToken(token)]; ok {
-			delete(s.store.state.Sessions, hashToken(token))
-			_ = s.store.saveLocked()
+			if err := s.store.deleteSessionLocked(hashToken(token)); err != nil {
+				log.Printf("scry: signing out: %v", err)
+			}
 		}
 		s.store.mu.Unlock()
 	}
@@ -489,7 +500,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *
 	now := time.Now().UTC()
 	u.Projects[name] = &Project{TokenHash: hashToken(token), CreatedAt: now, TokenCreatedAt: now}
 	s.store.tokens[hashToken(token)] = projectRef{u.ID, name}
-	if err := s.store.saveLocked(); err != nil {
+	if err := s.store.saveUserLocked(u); err != nil {
+		delete(u.Projects, name)
+		delete(s.store.tokens, hashToken(token))
+		log.Printf("scry: saving a project: %v", err)
 		writeErr(w, 500, "could not save the project")
 		return
 	}
@@ -513,7 +527,8 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *Us
 	p.TokenHash = hashToken(token)
 	p.TokenCreatedAt = time.Now().UTC()
 	s.store.tokens[p.TokenHash] = projectRef{u.ID, body.Name}
-	if err := s.store.saveLocked(); err != nil {
+	if err := s.store.saveUserLocked(u); err != nil {
+		log.Printf("scry: saving a token: %v", err)
 		writeErr(w, 500, "could not save the token")
 		return
 	}
@@ -634,7 +649,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.spoolBytes[u.ID] += int64(buf.Len())
 	u.IngestedBytes += raw
-	s.store.dirty = true
+	s.store.touchLocked(u)
 	s.notify(u.ID)
 	writeJSON(w, 200, map[string]int{"appended": lines})
 }
@@ -657,7 +672,7 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, u *User) {
 		segs := s.spoolSegments(u.ID)
 		now := time.Now().UTC()
 		u.LastSyncAt = &now
-		s.store.dirty = true
+		s.store.touchLocked(u)
 		var ch chan struct{}
 		if len(segs) == 0 && err == nil && time.Now().Before(deadline) {
 			ch = s.waitChan(u.ID)
@@ -788,7 +803,7 @@ func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request, u *User) 
 	}
 	s.store.mu.Lock()
 	u.Subscription = out.toSubscription(time.Now().Unix())
-	err = s.store.saveLocked()
+	err = s.store.saveUserLocked(u)
 	me := s.describeLocked(u)
 	s.store.mu.Unlock()
 	if err != nil {
@@ -844,6 +859,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
+	var saveErr error
 	switch ev.Type {
 	case "checkout.session.completed":
 		var cs stripeCheckoutSession
@@ -854,7 +870,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 			}
 			if u := s.store.state.Users[uid]; u != nil && cs.Customer != "" {
 				u.StripeCustomerID = cs.Customer
-				_ = s.store.saveLocked()
+				saveErr = s.store.saveUserLocked(u)
 			}
 		}
 	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
@@ -891,8 +907,14 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		if o.Customer != "" {
 			u.StripeCustomerID = o.Customer
 		}
-		_ = s.store.saveLocked()
+		saveErr = s.store.saveUserLocked(u)
 		log.Printf("scry: billing: %s: %s %s %d GB", ev.Type, u.ID, next.Status, next.GB)
+	}
+	if saveErr != nil {
+		// Stripe retries non-2xx deliveries, so nothing is lost.
+		log.Printf("scry: billing: saving %s: %v", ev.Type, saveErr)
+		writeErr(w, 500, "could not save")
+		return
 	}
 	writeJSON(w, 200, map[string]bool{"received": true})
 }
@@ -952,7 +974,7 @@ func (s *Server) handleAdminCredit(w http.ResponseWriter, r *http.Request, u *Us
 	if target.GrantedBytes < 0 {
 		target.GrantedBytes = 0
 	}
-	if err := s.store.saveLocked(); err != nil {
+	if err := s.store.saveUserLocked(target); err != nil {
 		writeErr(w, 500, "could not save")
 		return
 	}

@@ -63,7 +63,7 @@ func (s *Server) spoolAppend(uid string, data []byte) error {
 // Call with the store lock held (it bumps u.NextSegment). Segment ids must
 // only ever grow: the Mac skips ids it has already applied, so a reused id
 // would be acked and deleted unread. So the new id is above every segment
-// on disk, and is saved to state.json before the rename.
+// on disk, and is saved to the database before the rename.
 func (s *Server) spoolSeal(u *User) error {
 	active := filepath.Join(s.spoolDir(u.ID), "active.jsonl")
 	info, err := os.Stat(active)
@@ -78,7 +78,7 @@ func (s *Server) spoolSeal(u *User) error {
 	}
 	prev := u.NextSegment
 	u.NextSegment = next
-	if err := s.store.saveLocked(); err != nil {
+	if err := s.store.saveUserLocked(u); err != nil {
 		u.NextSegment = prev
 		return err
 	}

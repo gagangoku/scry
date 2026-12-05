@@ -60,14 +60,38 @@ Configured by environment:
 | `SCRY_GOOGLE_DESKTOP_CLIENT_ID` | OAuth client (*Desktop app*) of the Mac app; its ID tokens are accepted too. |
 | `SCRY_ADMIN_EMAILS` | `,`-separated Google emails: unmetered, see every user's usage, can add storage by hand. |
 | `SCRY_PUBLIC_URL` | e.g. `https://scry.teltrix.ai`: Secure cookies, Stripe return URLs. |
-| `SCRY_DATA_DIR` | `state.json` and the spool (`/data`). |
+| `SCRY_DATA_DIR` | `scry.db` and the spool (`/data`). |
 | `SCRY_PUBLIC_DIR`, `SCRY_PLUGIN_DIR` | `public/` and `claude-chat-logger/` (set in the Docker image). |
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_GB`, `STRIPE_WEBHOOK_SECRET` | Payments. `STRIPE_PRICE_GB` is a recurring monthly $10 price (per unit = per GB); the webhook is `<public url>/billing/webhook` with `checkout.session.completed` and `customer.subscription.created`, `.updated` and `.deleted`. |
-| `PORT`, `HOST` | `9999`, `0.0.0.0` |
+| `PORT`, `HOST` | `9999`; no `HOST` listens on every interface, IPv4 and IPv6 |
 
-State (users, projects, token and session hashes, usage, payments) is one
-JSON file, `state.json`, rewritten atomically; usage counters are flushed every
-2 seconds and on shutdown. All tokens are stored as SHA-256 hashes.
+### Where data lives
+
+Users, projects, subscriptions and sign-in sessions are in SQLite,
+`<SCRY_DATA_DIR>/scry.db` (WAL mode, `synchronous=FULL`; the pure-Go
+`modernc.org/sqlite`, so the binary stays static). Tables:
+
+- `users`: id (`g_<Google id>`), email, name, picture, sign-up and last
+  sign-in times, metered `ingested_bytes`, admin `granted_bytes`, the Stripe
+  customer id and the subscription (`sub_id`, `sub_gb`, `sub_status`,
+  `sub_period_end`, `sub_cancel_at_end`), and sync bookkeeping.
+- `projects`: per user, with the SHA-256 of the ingest token.
+- `sessions`: the SHA-256 of each browser cookie and Mac device token, its
+  user, expiry and device name.
+
+The server keeps all rows in memory too and writes through on every change;
+usage counters (ingested bytes, last sync) are written in batches every 2
+seconds and on shutdown. No token is stored in the clear, and no payment
+details at all: cards, invoices and payments are in Stripe. Session data is
+never in the database: it is the spool, `<SCRY_DATA_DIR>/spool/<user>/`.
+A `state.json` from earlier versions is imported on first start and renamed
+`state.json.imported`.
+
+`scry-server backup <scry.db> <copy.db>` writes a consistent copy of the live
+database (`VACUUM INTO`, then an integrity check). In Kubernetes the
+`scry-db-backup` CronJob runs it every 6 hours and uploads the copy to Google
+Cloud Storage; `deploy/hetzner.yaml` has the bucket, service account and
+restore steps.
 
 ### Routes
 
@@ -332,6 +356,15 @@ locally (one-time setup, step 1).
      -H "Authorization: Bearer $TOKEN" -H 'X-Project: work' -H 'X-Session-Id: s1' \
      --data-binary '{"kind":"prompt","prompt":"hello flamingo"}'
    ```
+
+If sign-in in the app fails, the dialog names the step and the reason, e.g.
+`scry server: could not reach localhost:8080 (ECONNREFUSED ::1:8080)`: check
+the server is running and `SCRY_SERVER_URL` matches it (`curl
+http://localhost:8080/healthz`). `Google sign-in: ...` means the app could
+not reach Google's token endpoint (a proxy or VPN). A `401` saying the
+credential "is for another app" means the server's
+`SCRY_GOOGLE_DESKTOP_CLIENT_ID` is not the app's client id. To look at the
+data: `sqlite3 .dev-data/scry.db 'select email, ingested_bytes from users'`.
 
 What to check: the session shows up in the app within seconds and search
 finds `flamingo`; `.dev-data/spool/g_*/` is empty again (deleted once synced)

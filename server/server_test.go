@@ -271,11 +271,13 @@ func TestGoogleSignIn(t *testing.T) {
 	expect(t, r.json["email"], "alice@gmail.com", "email lowercased")
 	expect(t, r.json["usedBytes"], 0, "used")
 	expect(t, r.json["allowanceBytes"], 2000, "free allowance")
-	// Tokens are stored hashed
-	state, _ := os.ReadFile(filepath.Join(f.dataDir, "state.json"))
-	if strings.Contains(string(state), strings.TrimPrefix(a["Cookie"], sessionCookie+"=")) {
-		t.Fatal("session token stored in the clear")
-	}
+	// Session tokens are stored hashed
+	raw := strings.TrimPrefix(a["Cookie"], sessionCookie+"=")
+	var n int
+	f.srv.store.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash = ?`, hashToken(raw)).Scan(&n)
+	expect(t, n, 1, "session stored by hash")
+	f.srv.store.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash = ?`, raw).Scan(&n)
+	expect(t, n, 0, "never the token itself")
 	// The Mac app signs in with its own client id and gets a bearer token
 	d := f.device("111", "alice@gmail.com")
 	expect(t, f.do("GET", "/me", nil, d).json["devices"], 1, "devices")
@@ -539,7 +541,7 @@ func TestAdminAndPersistence(t *testing.T) {
 }
 
 // Segment ids never repeat, even when the id counter was lost (a crash
-// before state.json was saved): a reused id would be skipped by the Mac as
+// before it was saved): a reused id would be skipped by the Mac as
 // already applied and deleted unread.
 func TestSegmentIDsOnlyGrow(t *testing.T) {
 	f := newFixture(t, nil)
@@ -556,10 +558,9 @@ func TestSegmentIDsOnlyGrow(t *testing.T) {
 	f.ingest(tok, "p", "s", `{"n":1}`)
 	expect(t, pull(), []int64{1}, "first segment")
 	// The counter is on disk as soon as the segment exists
-	b, _ := os.ReadFile(filepath.Join(f.dataDir, "state.json"))
-	var st State
-	json.Unmarshal(b, &st)
-	expect(t, st.Users["g_1"].NextSegment, 1, "saved before the rename")
+	var next int64
+	f.srv.store.db.QueryRow(`SELECT next_segment FROM users WHERE id = 'g_1'`).Scan(&next)
+	expect(t, next, 1, "saved before the rename")
 	// Lose the counter; unacked segment 1 is still on disk
 	f.srv.store.mu.Lock()
 	f.srv.store.state.Users["g_1"].NextSegment = 0
@@ -570,4 +571,85 @@ func TestSegmentIDsOnlyGrow(t *testing.T) {
 	if !strings.Contains(body, `\"n\":1`) {
 		t.Fatalf("segment 1 overwritten: %s", body)
 	}
+}
+
+// Users, projects, subscriptions and sessions are rows in scry.db, written
+// through on change; usage counters reach it on Flush.
+func TestDatabase(t *testing.T) {
+	f := newFixture(t, nil)
+	web := f.signIn("1", "A@x.com")
+	tok := f.do("POST", "/projects", map[string]string{"name": "work"}, web).json["token"].(string)
+	expect(t, f.ingest(tok, "work", "s", `{"a":1}`).status, 200, "ingest")
+	db := f.srv.store.db
+	var email string
+	var used int64
+	if err := f.srv.store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	db.QueryRow(`SELECT email, ingested_bytes FROM users WHERE id = 'g_1'`).Scan(&email, &used)
+	expect(t, email, "a@x.com", "user row")
+	expect(t, used, 8, "usage flushed")
+	var project, hash string
+	db.QueryRow(`SELECT name, token_hash FROM projects WHERE user_id = 'g_1'`).Scan(&project, &hash)
+	expect(t, project, "work", "project row")
+	expect(t, hash, hashToken(tok), "token hash")
+	// Expired sessions are dropped on Flush
+	f.srv.store.mu.Lock()
+	for _, sess := range f.srv.store.state.Sessions {
+		sess.ExpiresAt = time.Now().Add(-time.Minute)
+	}
+	f.srv.store.mu.Unlock()
+	f.srv.store.Flush()
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
+	expect(t, n, 0, "expired sessions deleted")
+	expect(t, f.do("GET", "/me", nil, web).status, 401, "expired session")
+
+	// A consistent copy while the server runs, readable on its own
+	copyPath := filepath.Join(t.TempDir(), "copy.db")
+	if err := BackupDB(filepath.Join(f.dataDir, "scry.db"), copyPath); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := openDB(copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	cp.QueryRow(`SELECT email FROM users WHERE id = 'g_1'`).Scan(&email)
+	expect(t, email, "a@x.com", "user in the copy")
+	if BackupDB(filepath.Join(f.dataDir, "scry.db"), copyPath) == nil {
+		t.Fatal("backup must not overwrite an existing file")
+	}
+}
+
+// A state.json from before SQLite is imported once, then renamed.
+func TestImportStateJSON(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC().Truncate(time.Second)
+	end := now.Add(24 * time.Hour)
+	st := State{
+		Users: map[string]*User{"g_7": {
+			ID: "g_7", Email: "old@x.com", Name: "Old", CreatedAt: now, LastLoginAt: now, IngestedBytes: 1234, GrantedBytes: GB,
+			StripeCustomerID: "cus_9", NextSegment: 4,
+			Subscription: &Subscription{ID: "sub_9", GB: 2, Status: "active", CurrentPeriodEnd: &end, UpdatedAt: 99},
+			Projects:     map[string]*Project{"work": {TokenHash: hashToken("scry_old"), CreatedAt: now, TokenCreatedAt: now}},
+		}},
+		Sessions: map[string]*Session{
+			hashToken("live"): {UserID: "g_7", ExpiresAt: now.Add(time.Hour)},
+			hashToken("dead"): {UserID: "g_7", ExpiresAt: now.Add(-time.Hour)},
+		},
+	}
+	b, _ := json.Marshal(st)
+	os.WriteFile(filepath.Join(dir, "state.json"), b, 0o600)
+	f := newFixture(t, func(c *Config) { c.DataDir = dir })
+	if _, err := os.Stat(filepath.Join(dir, "state.json.imported")); err != nil {
+		t.Fatal("state.json not renamed after import")
+	}
+	me := f.do("GET", "/me", nil, map[string]string{"Cookie": sessionCookie + "=live"}).json
+	expect(t, me["email"], "old@x.com", "imported user signed in")
+	expect(t, me["usedBytes"], 1234, "usage")
+	expect(t, me["subscribedGB"], 2, "subscription")
+	expect(t, me["allowanceBytes"], 2000+GB+2*GB, "allowance")
+	expect(t, f.do("GET", "/me", nil, map[string]string{"Cookie": sessionCookie + "=dead"}).status, 401, "expired session not imported")
+	expect(t, f.ingest("scry_old", "work", "s", `{"a":1}`).status, 200, "imported project token works")
 }

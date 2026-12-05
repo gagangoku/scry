@@ -18,8 +18,31 @@
 # (to change it: kubectl delete secret scry-env, create it again, then
 #  kubectl rollout restart deployment/scry)
 #
-# The server keeps only what users' Macs have not synced yet (at most 50 MB
-# per user, deleted once synced), plus state.json, so the volume stays small.
+# The volume holds scry.db (SQLite: users, projects, subscriptions, sign-in
+# sessions) and what users' Macs have not synced yet (at most 50 MB per
+# user, deleted once synced), so it stays small. A state.json from earlier
+# versions is imported into scry.db on first start.
+#
+# Database backups to Google Cloud Storage (the scry-db-backup CronJob
+# below, every 6 hours): create a bucket and a service account that can
+# write to it, then the secret:
+#   gcloud storage buckets create gs://<bucket> --location=<region>
+#   gcloud iam service-accounts create scry-backup
+#   gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+#     --member=serviceAccount:scry-backup@<project>.iam.gserviceaccount.com \
+#     --role=roles/storage.objectCreator
+#   (if uploads fail with a 403 on get or list, use roles/storage.objectUser)
+#   gcloud iam service-accounts keys create key.json \
+#     --iam-account=scry-backup@<project>.iam.gserviceaccount.com
+#   kubectl create secret generic scry-backup \
+#     --from-literal=GCS_BUCKET=<bucket> --from-file=key.json=key.json
+# Keep 30 days of copies with a lifecycle rule on the bucket:
+#   echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}' > lc.json
+#   gcloud storage buckets update gs://<bucket> --lifecycle-file=lc.json
+# Restore: kubectl scale deployment/scry --replicas=0, copy the gunzipped
+# file to /data/scry.db on the volume (and delete scry.db-wal/-shm), scale
+# back to 1. Run a backup by hand:
+#   kubectl create job --from=cronjob/scry-db-backup scry-db-backup-manual
 # Data from the old Node server (/data/<project>/*.jsonl) is not read by the
 # Go server; copy it to a Mac's ~/.jsonl-sessions/ to keep it.
 #
@@ -164,3 +187,106 @@ spec:
                 name: scry
                 port:
                   number: 9999
+---
+# Copies scry.db to GCS every 6 hours. The copy is made next to the server:
+# the pod is scheduled onto the scry pod's node (the volume is
+# ReadWriteOnce: one node, any number of pods on it), the scry image makes a
+# consistent copy of the live database (VACUUM INTO, then an integrity
+# check), and the Cloud SDK uploads it, gzipped, as
+# gs://<bucket>/scry-db/scry-<UTC time>.db.gz.
+kind: CronJob
+apiVersion: batch/v1
+metadata:
+  name: scry-db-backup
+  labels:
+    app: scry-db-backup
+spec:
+  schedule: "17 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: scry-db-backup
+        spec:
+          restartPolicy: OnFailure
+          imagePullSecrets:
+            - name: docker-secret
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app: scry
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            fsGroup: 65532
+          initContainers:
+            - name: copy
+              image: teltrix/scry:latest
+              imagePullPolicy: Always
+              args: ["backup", "/data/scry.db", "/backup/scry.db"]
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: backup
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: upload
+              image: gcr.io/google.com/cloudsdktool/google-cloud-cli:502.0.0-alpine
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  name="scry-$(date -u +%Y%m%dT%H%M%SZ).db.gz"
+                  gzip -c /backup/scry.db > "/backup/$name"
+                  gcloud auth activate-service-account --key-file=/var/secrets/gcs/key.json --quiet
+                  gcloud storage cp "/backup/$name" "gs://$GCS_BUCKET/scry-db/$name"
+                  echo "uploaded gs://$GCS_BUCKET/scry-db/$name ($(wc -c < "/backup/$name") bytes)"
+              env:
+                - name: GCS_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: scry-backup
+                      key: GCS_BUCKET
+                - name: CLOUDSDK_CONFIG
+                  value: /tmp/gcloud
+              securityContext:
+                allowPrivilegeEscalation: false
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                - name: gcs-key
+                  mountPath: /var/secrets/gcs
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: scry-data
+            - name: backup
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}
+            - name: gcs-key
+              secret:
+                secretName: scry-backup
