@@ -46,9 +46,9 @@ type Config struct {
 	Build         map[string]any
 	Stripe        *Stripe
 	Google        *GoogleVerifier
-	// Mac app update policy defaults (admins override them at runtime).
-	MacMinVersion    string
-	MacLatestVersion string
+	// Mac app update policy (appversion.go).
+	MinVersion       MinVersionSource // LaunchDarkly, or SCRY_MAC_MIN_VERSION
+	Latest           *LatestSource    // the mac-latest release's latest.json
 	MacDownloadArm64 string
 	MacDownloadX64   string
 }
@@ -80,6 +80,7 @@ func NewServer(cfg Config) (*Server, error) {
 		s.spoolBytes[uid] = s.spoolBytesFromDisk(uid)
 	}
 	s.routes()
+	go cfg.Latest.Run(5*time.Minute, s.stop)
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -143,7 +144,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /billing/webhook", s.handleWebhook)
 
 	m.HandleFunc("GET /mac/version", s.handleMacVersion)
-	m.HandleFunc("POST /admin/mac-version", s.withUser(s.handleSetMacVersion))
+	m.HandleFunc("GET /analytics", s.withUser(s.handleAnalytics))
 	m.HandleFunc("GET /admin/users", s.withUser(s.handleAdminUsers))
 	m.HandleFunc("POST /admin/users/credit", s.withUser(s.handleAdminCredit))
 
@@ -438,7 +439,7 @@ func (s *Server) describeLocked(u *User) map[string]any {
 		"lastLoginAt":       u.LastLoginAt,
 		"billing":           s.cfg.Stripe.Enabled(),
 		"pricing":           s.pricing(),
-		"macVersion":        s.appPolicyLocked(),
+		"macVersion":        s.appPolicy(),
 	}
 }
 
@@ -485,8 +486,20 @@ func validProjectName(name string) (string, error) {
 	return clean, nil
 }
 
+// fromApp reports whether a request is the Mac app's (device token). Only
+// the app may create projects and issue tokens: the web lists them.
+func fromApp(r *http.Request) bool {
+	return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+deviceTokenPfx)
+}
+
+const appOnlyProjects = "create projects and ingest tokens in the Scry Mac app"
+
 // Project names are per user: two users can both have "work".
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *User) {
+	if !fromApp(r) {
+		writeErr(w, 403, appOnlyProjects)
+		return
+	}
 	var body struct{ Name string }
 	if !readJSON(w, r, &body) {
 		return
@@ -521,6 +534,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *
 }
 
 func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *User) {
+	if !fromApp(r) {
+		writeErr(w, 403, appOnlyProjects)
+		return
+	}
 	var body struct{ Name string }
 	if !readJSON(w, r, &body) {
 		return
@@ -585,6 +602,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	enc.SetEscapeHTML(false)
 	var raw int64
 	lines := 0
+	perSession := map[string]*dayDelta{}
 	for i, rawLine := range strings.Split(string(body), "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
@@ -621,6 +639,11 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = enc.Encode(spoolRecord{project, session, line})
 		raw += int64(len(line)) + 1
+		if perSession[session] == nil {
+			perSession[session] = &dayDelta{}
+		}
+		perSession[session].lines++
+		perSession[session].bytes += int64(len(line)) + 1
 		lines++
 	}
 	if lines == 0 {
@@ -660,6 +683,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	s.spoolBytes[u.ID] += int64(buf.Len())
 	u.IngestedBytes += raw
 	s.store.touchLocked(u)
+	s.store.recordIngestLocked(u.ID, ref.project, perSession, time.Now())
 	s.notify(u.ID)
 	writeJSON(w, 200, map[string]int{"appended": lines})
 }

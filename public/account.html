@@ -13,6 +13,7 @@
       --bg: #0f1115; --panel: #151820; --panel-2: #1b1f29; --hover: #212634; --border: #262b36;
       --text: #e6e8ee; --muted: #8a91a3; --faint: #5d6475; --accent: #6d8cff; --accent-2: #8b6dff;
       --warn: #f0a35e; --ok: #4fc08d; --bad: #ff7b7b; --code-bg: #0b0d12;
+      --bar: #6d8cff; --grid: #262b36;
       --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.18);
       color-scheme: dark;
     }
@@ -20,6 +21,7 @@
       :root {
         --bg: #f6f7fb; --panel: #fff; --panel-2: #f1f3f8; --hover: #eef0f6; --border: #e2e5ee;
         --text: #1b1f2a; --muted: #636b7e; --faint: #9aa1b2; --code-bg: #f3f4f8; --bad: #d64545;
+        --bar: #4f6fe8; --grid: #e2e5ee;
         --shadow: 0 1px 2px rgba(20,30,60,.06), 0 4px 16px rgba(20,30,60,.06);
         color-scheme: light;
       }
@@ -71,7 +73,31 @@
     .signin-card h1 { margin: 0; font-size: 20px; }
     .pill { font-size: 12.5px; color: var(--ok); background: rgba(79,192,141,.12); padding: 4px 12px; border-radius: 999px; }
     #gbtn { min-height: 44px; }
-    @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } .hide-sm { display: none; } }
+    /* Analytics */
+    .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+    .tile .k { font-size: 12px; color: var(--muted); }
+    .tile .v { font-size: 22px; font-weight: 650; letter-spacing: -.01em; margin-top: 2px; }
+    .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .chart-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+    .chart-head span { font-size: 12px; color: var(--muted); }
+    .chart { position: relative; height: 150px; display: grid; grid-template-columns: 52px 1fr; gap: 6px; }
+    .chart .yaxis { position: relative; font-size: 11px; color: var(--muted); }
+    .chart .yaxis span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap; }
+    .chart .plot { position: relative; border-bottom: 1px solid var(--muted); }
+    .chart .gridline { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+    .chart .bars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px; }
+    .chart .slot { flex: 1; height: 100%; display: flex; align-items: flex-end; cursor: default; min-width: 0; }
+    .chart .slot i { display: block; width: 100%; background: var(--bar); border-radius: 4px 4px 0 0; min-height: 0; }
+    .chart .slot:hover i, .chart .slot:focus i { filter: brightness(1.15); }
+    .chart .slot:focus { outline: none; }
+    .xaxis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding-left: 58px; }
+    .tip { position: absolute; pointer-events: none; z-index: 5; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      box-shadow: var(--shadow); padding: 8px 10px; font-size: 12px; white-space: nowrap; }
+    .tip b { display: block; margin-bottom: 2px; }
+    .tip div { color: var(--muted); }
+    details.table-view summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+    @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } .hide-sm { display: none; } .tiles { grid-template-columns: 1fr 1fr; } }
   </style>
 </head>
 <body>
@@ -125,31 +151,39 @@
       </section>
     </div>
 
-    <section class="card">
+    <section class="card" id="analytics">
       <div class="row"><h2 style="flex:1">Projects</h2></div>
-      <p>A project gets its own ingest token. Give each Claude account or machine group its own project; the plugin sends to the project its token belongs to.</p>
+      <p>Create projects and their ingest tokens in the Scry Mac app (<b>New project</b>). Here you can see them and how much each one is used.</p>
+      <div class="tiles">
+        <div class="tile"><div class="k">Sessions</div><div class="v" id="t-sessions">–</div></div>
+        <div class="tile"><div class="k">Active in the last 7 days</div><div class="v" id="t-active">–</div></div>
+        <div class="tile"><div class="k">Lines synced</div><div class="v" id="t-lines">–</div></div>
+        <div class="tile"><div class="k">Data, last 30 days</div><div class="v" id="t-bytes30">–</div></div>
+      </div>
+      <div class="chart-head"><h3>Data synced per day</h3><span>last 30 days, all projects (UTC)</span></div>
+      <div class="chart" id="chart" role="img" aria-label="Data synced per day, last 30 days">
+        <div class="yaxis" id="yaxis"></div>
+        <div class="plot" id="plot"></div>
+      </div>
+      <div class="xaxis" id="xaxis"></div>
+      <details class="table-view"><summary>Show as a table</summary>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Day</th><th class="num">Lines</th><th class="num">Data</th></tr></thead>
+          <tbody id="daily-table"></tbody>
+        </table></div>
+      </details>
       <div class="table-wrap"><table>
-        <thead><tr><th>Project</th><th class="hide-sm">Created</th><th class="hide-sm">Token issued</th><th></th></tr></thead>
+        <thead><tr><th>Project</th><th class="num">Sessions</th><th class="num hide-sm">Active 7d</th><th class="num hide-sm">Lines</th><th class="num">Data</th><th>Last activity</th><th class="hide-sm">Created</th></tr></thead>
         <tbody id="projects"></tbody>
       </table></div>
-      <form class="row" id="new-project">
-        <input type="text" id="project-name" placeholder="New project, e.g. work" maxlength="128" autocomplete="off" style="flex:1" />
-        <button class="primary" type="submit">Create project</button>
-      </form>
-      <div class="error" id="project-error"></div>
-      <div id="token-box" hidden style="display:flex;flex-direction:column;gap:8px"></div>
     </section>
 
     <section class="card" id="mac-version" hidden>
       <h2>Mac app versions</h2>
-      <p>Apps below the <b>minimum</b> must update: they show an update screen, stop syncing, and the server refuses their requests. Apps below the <b>latest</b> are offered the update but keep working. Leave a field empty to turn that check off. Versions are the app's <code>package.json</code> version, e.g. 1.2.0.</p>
-      <form class="row" id="mac-version-form">
-        <label class="row" style="gap:6px;color:var(--muted)">Minimum <input type="text" id="mac-min" placeholder="none" style="width:100px" /></label>
-        <label class="row" style="gap:6px;color:var(--muted)">Latest <input type="text" id="mac-latest" placeholder="none" style="width:100px" /></label>
-        <input type="text" id="mac-notes" placeholder="What's new (shown with the update)" style="flex:1;min-width:200px" maxlength="2000" />
-        <button class="primary" type="submit">Save</button>
-      </form>
-      <div class="error" id="mac-version-error"></div>
+      <p>Apps below the <b>minimum</b> must update (update screen, sync stops, the server refuses their requests); apps below the <b>latest</b> are offered the update. The minimum is the LaunchDarkly flag <code>scry-mac-min-version</code>; the latest is the newest build of the <b>Build macOS app</b> workflow.</p>
+      <div class="stat"><span>Minimum</span><b id="mv-min"></b></div>
+      <div class="stat"><span>Latest</span><b id="mv-latest"></b></div>
+      <div class="stat" id="mv-notes-row" hidden><span>Notes</span><b id="mv-notes" style="white-space:pre-wrap;text-align:right"></b></div>
     </section>
 
     <section class="card" id="admin" hidden>
@@ -289,45 +323,98 @@
       f.hidden = false;
     }
 
-    async function loadProjects() {
-      const list = await api('GET', 'projects');
+    const fmtNum = (n) => Number(n || 0).toLocaleString();
+
+    // Projects with their totals, and the 30-day chart (GET /analytics).
+    async function loadAnalytics() {
+      const a = await api('GET', 'analytics?days=30');
+      const projects = a.projects;
+      const sum = (k) => projects.reduce((n, p) => n + (p[k] || 0), 0);
+      $('t-sessions').textContent = fmtNum(sum('sessions'));
+      $('t-active').textContent = fmtNum(sum('activeSessions7d'));
+      $('t-lines').textContent = fmtNum(sum('lines'));
+
+      // One bar per UTC day, oldest first; days without data are zero.
+      const days = [];
+      const end = new Date(a.today + 'T00:00:00Z');
+      for (let i = a.days - 1; i >= 0; i--) days.push(new Date(end.getTime() - i * 86400000).toISOString().slice(0, 10));
+      const byDay = new Map(days.map((d) => [d, { bytes: 0, lines: 0, projects: [] }]));
+      for (const d of a.daily) {
+        const x = byDay.get(d.day);
+        if (!x) continue;
+        x.bytes += d.bytes; x.lines += d.lines; x.projects.push(d);
+      }
+      const total30 = [...byDay.values()].reduce((n, d) => n + d.bytes, 0);
+      $('t-bytes30').textContent = fmtBytes(total30);
+      drawChart(days, byDay);
+
       const body = $('projects');
       body.replaceChildren();
-      if (!list.length) body.append(el('tr', {}, el('td', { colSpan: 4, style: 'color:var(--muted)' }, 'No projects yet. Create one to get an ingest token.')));
-      for (const p of list) {
+      if (!projects.length) {
+        body.append(el('tr', {}, el('td', { colSpan: 7, style: 'color:var(--muted)' }, 'No projects yet. Create one in the Scry Mac app: New project.')));
+      }
+      for (const p of projects) {
         body.append(el('tr', {},
           el('td', { className: 'mono' }, p.name),
+          el('td', { className: 'num' }, fmtNum(p.sessions)),
+          el('td', { className: 'num hide-sm' }, fmtNum(p.activeSessions7d)),
+          el('td', { className: 'num hide-sm' }, fmtNum(p.lines)),
+          el('td', { className: 'num mono' }, p.bytes ? fmtBytes(p.bytes) : '–'),
+          el('td', {}, p.lastActivityAt ? fmtRel(p.lastActivityAt) : 'Never'),
           el('td', { className: 'hide-sm' }, fmtDate(p.createdAt)),
-          el('td', { className: 'hide-sm' }, fmtDate(p.tokenCreatedAt)),
-          el('td', { style: 'text-align:right' }, el('button', {
-            className: 'btn', type: 'button',
-            onclick: async () => {
-              if (!confirm(`Replace the token for "${p.name}"? The current token stops working.`)) return;
-              try { showToken(await api('POST', 'projects/token', { name: p.name }), false); await loadProjects(); }
-              catch (e) { $('project-error').textContent = e.message; }
-            },
-          }, 'New token')),
         ));
       }
     }
 
-    function copyBtn(text) {
-      const b = el('button', { className: 'btn', type: 'button', onclick: async () => {
-        try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch (_) { b.textContent = 'Copy failed'; }
-        setTimeout(() => { b.textContent = 'Copy'; }, 1400);
-      } }, 'Copy');
-      return b;
+    // A nice round axis maximum (1, 2, 5 × 10^n bytes in KB/MB/GB steps).
+    function niceMax(v) {
+      if (v <= 0) return 1024;
+      const p = Math.pow(10, Math.floor(Math.log10(v)));
+      for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
+      return 10 * p;
     }
 
-    function showToken({ name, token }, fresh) {
-      const env = `SCRY_PROJECT=${name}\nSCRY_INGEST_URL=${new URL('/ingest', location.href).href}\nSCRY_INGEST_TOKEN=${token}`;
-      const box = $('token-box');
-      box.hidden = false;
-      box.replaceChildren(
-        el('div', { className: 'note warn' }, `${fresh ? `Project “${name}” created.` : `New token for “${name}”.`} Copy the token now: Scry stores only a hash of it and cannot show it again.`),
-        el('p', {}, 'Set these in the Claude environment that should log to this project (store the token as a secret):'),
-        el('div', { className: 'secret' }, el('pre', {}, env), copyBtn(env)),
-      );
+    function drawChart(days, byDay) {
+      const plot = $('plot');
+      const yaxis = $('yaxis');
+      plot.replaceChildren();
+      yaxis.replaceChildren();
+      const max = niceMax(Math.max(...[...byDay.values()].map((d) => d.bytes)));
+      for (const f of [0.5, 1]) {
+        plot.append(el('div', { className: 'gridline', style: `bottom:${f * 100}%` }));
+        yaxis.append(el('span', { style: `top:${(1 - f) * 100}%` }, fmtBytes(max * f)));
+      }
+      yaxis.append(el('span', { style: 'top:100%' }, '0'));
+      const tip = el('div', { className: 'tip', hidden: true });
+      const bars = el('div', { className: 'bars' });
+      const label = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      for (const day of days) {
+        const d = byDay.get(day);
+        const pct = (d.bytes / max) * 100;
+        const show = () => {
+          tip.replaceChildren(el('b', {}, `${label(day)} · ${d.bytes ? fmtBytes(d.bytes) : 'nothing synced'}`),
+            ...d.projects.sort((x, y) => y.bytes - x.bytes).map((p) => el('div', {}, `${p.project}: ${fmtBytes(p.bytes)}, ${fmtNum(p.lines)} lines`)));
+          // Beside the bar (left of it on the right half), inside the plot.
+          const r = slot.getBoundingClientRect();
+          const box = plot.getBoundingClientRect();
+          tip.hidden = false;
+          const right = r.left - box.left + r.width + 8;
+          const left = r.left - box.left - 8 - tip.offsetWidth;
+          tip.style.left = `${r.left - box.left > box.width / 2 ? left : right}px`;
+          const barTop = box.height - (pct / 100) * box.height;
+          tip.style.top = `${Math.max(0, Math.min(barTop, box.height - tip.offsetHeight))}px`;
+        };
+        const slot = el('div', {
+          className: 'slot', tabIndex: 0, ariaLabel: `${label(day)}: ${fmtBytes(d.bytes)}`,
+          onmouseenter: show, onfocus: show, onmouseleave: () => { tip.hidden = true; }, onblur: () => { tip.hidden = true; },
+        }, el('i', { style: `height:${d.bytes ? Math.max(pct, 1.5) : 0}%` }));
+        bars.append(slot);
+      }
+      plot.append(bars, tip);
+      $('xaxis').replaceChildren(el('span', {}, label(days[0])), el('span', {}, label(days[Math.floor(days.length / 2)])), el('span', {}, 'Today'));
+      $('daily-table').replaceChildren(...days.slice().reverse().filter((day) => byDay.get(day).bytes).map((day) => el('tr', {},
+        el('td', {}, label(day)), el('td', { className: 'num' }, fmtNum(byDay.get(day).lines)), el('td', { className: 'num mono' }, fmtBytes(byDay.get(day).bytes)))));
+      if (!$('daily-table').children.length) $('daily-table').append(el('tr', {}, el('td', { colSpan: 3, style: 'color:var(--muted)' }, 'Nothing synced in the last 30 days.')));
     }
 
     async function loadAdmin() {
@@ -362,14 +449,6 @@
         flash('', `Your subscription is now ${n} GB a month.`);
       } catch (err) { $('buy-error').textContent = err.message; $('buy-btn').disabled = false; }
     });
-    $('new-project').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      $('project-error').textContent = '';
-      const name = $('project-name').value.trim();
-      if (!name) return;
-      try { showToken(await api('POST', 'projects', { name }), true); $('project-name').value = ''; await loadProjects(); }
-      catch (err) { $('project-error').textContent = err.message; }
-    });
     $('credit').addEventListener('submit', async (e) => {
       e.preventDefault();
       $('credit-error').textContent = '';
@@ -379,18 +458,11 @@
     async function loadMacVersion() {
       const v = await api('GET', 'mac/version');
       $('mac-version').hidden = false;
-      $('mac-min').value = v.minimum || '';
-      $('mac-latest').value = v.latest || '';
-      $('mac-notes').value = v.notes || '';
+      $('mv-min').textContent = `${v.minimum || 'none'} · ${v.sources.minimum}`;
+      $('mv-latest').textContent = `${v.latest || 'unknown'}` + (v.builtAt ? ` · built ${fmtDate(v.builtAt)}` : '') + ` · ${v.sources.latest.startsWith('http') ? 'mac-latest release' : v.sources.latest}`;
+      $('mv-notes-row').hidden = !v.notes;
+      $('mv-notes').textContent = v.notes || '';
     }
-    $('mac-version-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      $('mac-version-error').textContent = '';
-      const body = { minimum: $('mac-min').value.trim(), latest: $('mac-latest').value.trim(), notes: $('mac-notes').value.trim() };
-      if (body.minimum && !confirm(`Apps below ${body.minimum} will stop syncing until they update. Continue?`)) return;
-      try { await api('POST', 'admin/mac-version', body); await loadMacVersion(); flash('', 'Mac app versions saved. A new minimum applies on each app\'s next request; update offers show within an hour, or on the next launch.'); }
-      catch (err) { $('mac-version-error').textContent = err.message; }
-    });
     $('portal').addEventListener('click', async () => {
       try { location.href = (await api('POST', 'billing/portal', {})).url; }
       catch (err) { $('buy-error').textContent = err.message; }
@@ -411,7 +483,7 @@
       }
       if (qs.has('billing')) history.replaceState(null, '', location.pathname + location.hash);
       if (location.hash === '#billing') $('billing').scrollIntoView();
-      await loadProjects();
+      await loadAnalytics();
       if (me.admin) { await loadAdmin(); loadMacVersion(); }
     })();
   </script>

@@ -92,7 +92,9 @@ type Store struct {
 	state      State
 	tokens     map[string]projectRef // project token hash -> project
 	dirtyUsers map[string]bool       // counters changed since the last Flush
-	settings   map[string]string     // server settings (settings table)
+	// Analytics not yet written (analytics.go).
+	pendingSessions map[sessKey]*sessDelta
+	pendingDays     map[dayKey]*dayDelta
 }
 
 func hashToken(t string) string {

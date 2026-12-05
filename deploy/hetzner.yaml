@@ -14,7 +14,10 @@
 #     --from-literal=SCRY_ADMIN_EMAILS=you@example.com \
 #     --from-literal=STRIPE_SECRET_KEY=sk_live_... \
 #     --from-literal=STRIPE_WEBHOOK_SECRET=whsec_... \
-#     --from-literal=STRIPE_PRICE_GB=price_...
+#     --from-literal=STRIPE_PRICE_GB=price_... \
+#     --from-literal=LAUNCHDARKLY_SDK_KEY=sdk-...
+# The minimum Mac app version is the LaunchDarkly flag scry-mac-min-version;
+# the latest comes from the Build macOS app workflow (latest.json).
 # (to change it: kubectl delete secret scry-env, create it again, then
 #  kubectl rollout restart deployment/scry)
 #

@@ -56,9 +56,24 @@ CREATE TABLE IF NOT EXISTS sessions (
   device      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
-CREATE TABLE IF NOT EXISTS settings (
-  key    TEXT PRIMARY KEY,
-  value  TEXT NOT NULL
+-- Analytics (analytics.go): per session and per day counts, no content.
+CREATE TABLE IF NOT EXISTS project_sessions (
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project     TEXT NOT NULL,
+  session     TEXT NOT NULL,
+  first_seen  TEXT NOT NULL,
+  last_seen   TEXT NOT NULL,
+  lines       INTEGER NOT NULL DEFAULT 0,
+  bytes       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, project, session)
+);
+CREATE TABLE IF NOT EXISTS usage_daily (
+  user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project  TEXT NOT NULL,
+  day      TEXT NOT NULL,
+  lines    INTEGER NOT NULL DEFAULT 0,
+  bytes    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, project, day)
 );
 PRAGMA user_version = 1;
 `
@@ -117,7 +132,7 @@ func LoadStore(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating the schema: %w", err)
 	}
-	s := &Store{db: db, dirtyUsers: map[string]bool{}, settings: map[string]string{}}
+	s := &Store{db: db, dirtyUsers: map[string]bool{}, pendingSessions: map[sessKey]*sessDelta{}, pendingDays: map[dayKey]*dayDelta{}}
 	if err := s.importStateJSON(filepath.Join(dataDir, "state.json")); err != nil {
 		db.Close()
 		return nil, err
@@ -180,19 +195,6 @@ func (s *Store) loadAll() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	rows, err = s.db.Query(`SELECT key, value FROM settings`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var k, v string
-		if err := rows.Scan(&k, &v); err != nil {
-			rows.Close()
-			return err
-		}
-		s.settings[k] = v
-	}
-	rows.Close()
 	rows, err = s.db.Query(`SELECT token_hash, user_id, expires_at, device FROM sessions WHERE expires_at > ?`, fmtTime(time.Now()))
 	if err != nil {
 		return err
@@ -284,15 +286,6 @@ func (s *Store) deleteSessionLocked(hash string) error {
 	return err
 }
 
-// setSettingLocked stores a server setting (e.g. the Mac app's minimum version).
-func (s *Store) setSettingLocked(key, value string) error {
-	if _, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
-		return err
-	}
-	s.settings[key] = value
-	return nil
-}
-
 // touchLocked marks a user's counters (usage, last sync) for the next Flush.
 func (s *Store) touchLocked(u *User) { s.dirtyUsers[u.ID] = true }
 
@@ -307,7 +300,7 @@ func (s *Store) Flush() error {
 			expired = append(expired, h)
 		}
 	}
-	if len(s.dirtyUsers) == 0 && len(expired) == 0 {
+	if len(s.dirtyUsers) == 0 && len(expired) == 0 && len(s.pendingSessions) == 0 && len(s.pendingDays) == 0 {
 		return nil
 	}
 	err := s.inTx(func(tx *sql.Tx) error {
@@ -323,12 +316,14 @@ func (s *Store) Flush() error {
 				return err
 			}
 		}
-		return nil
+		return s.flushAnalytics(tx)
 	})
 	if err != nil {
 		return err
 	}
 	s.dirtyUsers = map[string]bool{}
+	s.pendingSessions = map[sessKey]*sessDelta{}
+	s.pendingDays = map[dayKey]*dayDelta{}
 	for _, h := range expired {
 		delete(s.state.Sessions, h)
 	}

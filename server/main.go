@@ -15,8 +15,11 @@
 //	SCRY_ADMIN_EMAILS              ','-separated admin Google emails
 //	SCRY_PUBLIC_URL                e.g. https://scry.teltrix.ai
 //	SCRY_FREE_MB (20), SCRY_SPOOL_MB (50), SCRY_PRICE_PER_GB_MONTH_USD (10)
-//	SCRY_MAC_MIN_VERSION, SCRY_MAC_LATEST_VERSION  Mac app update policy defaults
-//	                               (admins change them on the account page)
+//	LAUNCHDARKLY_SDK_KEY           server-side SDK key: the minimum Mac app version is
+//	                               the string flag scry-mac-min-version
+//	SCRY_MAC_LATEST_URL            latest.json of the newest Mac build (default: the
+//	                               mac-latest release, written by the build workflow)
+//	SCRY_MAC_MIN_VERSION, SCRY_MAC_LATEST_VERSION  overrides (local development)
 //	SCRY_MAC_DOWNLOAD_ARM64, SCRY_MAC_DOWNLOAD_X64  DMG links (default: GitHub mac-latest)
 //	STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_GB
 package main
@@ -114,8 +117,22 @@ func main() {
 		Google: &GoogleVerifier{CertsURL: env("SCRY_GOOGLE_CERTS_URL", googleCertsURL), Client: httpClient},
 	}
 	cfg.Google.ClientIDs = cfg.ClientIDs
-	cfg.MacMinVersion = os.Getenv("SCRY_MAC_MIN_VERSION")
-	cfg.MacLatestVersion = os.Getenv("SCRY_MAC_LATEST_VERSION")
+	// The minimum app version: LaunchDarkly when configured, else the env.
+	if key := os.Getenv("LAUNCHDARKLY_SDK_KEY"); key != "" && os.Getenv("SCRY_MAC_MIN_VERSION") == "" {
+		ldMin, err := NewLDMinVersion(key, 5*time.Second)
+		if err != nil {
+			log.Fatalf("scry: LaunchDarkly: %v", err)
+		}
+		defer ldMin.Close()
+		cfg.MinVersion = ldMin
+	} else {
+		cfg.MinVersion = staticMin(os.Getenv("SCRY_MAC_MIN_VERSION"))
+	}
+	cfg.Latest = &LatestSource{
+		URL:      env("SCRY_MAC_LATEST_URL", "https://github.com/gagangoku/scry/releases/download/mac-latest/latest.json"),
+		Override: os.Getenv("SCRY_MAC_LATEST_VERSION"),
+		Client:   httpClient,
+	}
 	cfg.MacDownloadArm64 = env("SCRY_MAC_DOWNLOAD_ARM64", "https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-arm64.dmg")
 	cfg.MacDownloadX64 = env("SCRY_MAC_DOWNLOAD_X64", "https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg")
 	srv, err := NewServer(cfg)

@@ -62,6 +62,9 @@ Configured by environment:
 | `SCRY_PUBLIC_URL` | e.g. `https://scry.teltrix.ai`: Secure cookies, Stripe return URLs. |
 | `SCRY_DATA_DIR` | `scry.db` and the spool (`/data`). |
 | `SCRY_PUBLIC_DIR`, `SCRY_PLUGIN_DIR` | `public/` and `claude-chat-logger/` (set in the Docker image). |
+| `LAUNCHDARKLY_SDK_KEY` | Server-side SDK key; the minimum Mac app version is the string flag `scry-mac-min-version`. |
+| `SCRY_MAC_LATEST_URL` | `latest.json` of the newest Mac build (default: the `mac-latest` release, written by the build workflow). |
+| `SCRY_MAC_MIN_VERSION`, `SCRY_MAC_LATEST_VERSION` | Overrides of both, for local development (no LaunchDarkly or release needed). |
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_GB`, `STRIPE_WEBHOOK_SECRET` | Payments. `STRIPE_PRICE_GB` is a recurring monthly $10 price (per unit = per GB); the webhook is `<public url>/billing/webhook` with `checkout.session.completed` and `customer.subscription.created`, `.updated` and `.deleted`. |
 | `PORT`, `HOST` | `9999`; no `HOST` listens on every interface, IPv4 and IPv6 |
 
@@ -105,8 +108,15 @@ restore steps.
   `Authorization: Bearer scryd_...`. `POST /auth/logout`.
 - `GET /me`: usage, allowance, subscription, bytes waiting on the server,
   last sync.
-- `GET /projects`, `POST /projects {name}`, `POST /projects/token {name}`:
-  per-user projects (two users can both have `work`); a token is shown once.
+- `GET /projects`: the user's projects. `POST /projects {name}` and
+  `POST /projects/token {name}` create a project and rotate its token, **from
+  the Mac app only** (its device token; a browser gets `403`). Projects are
+  per user (two users can both have `work`); a token is shown once.
+- `GET /analytics[?days=30]`: per project, sessions, sessions active in the
+  last 7 days, lines, bytes and last activity, and per-day lines and bytes.
+  The web account page shows them as tiles, a 30-day chart and a table.
+  Only session ids and counts are kept (`project_sessions`, `usage_daily`),
+  never session content.
 - `POST /ingest` with `Authorization: Bearer <project token>`: JSONL lines.
   Every line needs a project (`X-Project`, else a `project` field) equal to the
   token's (400/403), the session is `X-Session-Id`, else `sessionId`, else
@@ -125,9 +135,8 @@ restore steps.
   ignored (Stripe does not guarantee order).
 - `GET /admin/users`, `POST /admin/users/credit {email, gb}` (admins: grant
   storage that does not expire, e.g. comps).
-- `GET /mac/version[?version=]` (public) and `POST /admin/mac-version
-  {minimum, latest, notes}`: the Mac app update policy (see below); app
-  requests below the minimum get `426`.
+- `GET /mac/version[?version=]` (public): the Mac app update policy (see
+  below); app requests below the minimum get `426`.
 
 POST routes that use the cookie only accept `application/json`, so a
 cross-site form cannot drive them.
@@ -283,27 +292,38 @@ shows a toast and keeps the lines queued.
 
 ## Mac app updates
 
-The server decides which app versions may run. Admins set two versions on
-the web account page (**Mac app versions**), stored in the database
-(defaults from `SCRY_MAC_MIN_VERSION` and `SCRY_MAC_LATEST_VERSION`):
+The server decides which app versions may run, from two versions (admins
+see both on the web account page, under **Mac app versions**):
 
 - **Minimum**: an app below it must update. It shows a full-screen *Update
   required* screen with a download button, stops syncing, and the server
   answers every request carrying its version (`X-Scry-App-Version`) with
   `426` and the reason, so it holds even if the screen is bypassed. Sessions
-  already on the Mac stay readable once updated.
+  already on the Mac stay readable once updated. **Set it in LaunchDarkly**:
+  the string flag `scry-mac-min-version` (e.g. `1.0.40`; empty or not a
+  version means no minimum). The server evaluates it with one context,
+  kind `service`, key `scry-server`, and gets changes by LaunchDarkly's
+  stream, so a change applies within seconds. If LaunchDarkly is unreachable
+  or the flag is missing, there is no minimum: an outage never locks anyone
+  out.
 - **Latest**: an app below it shows a banner offering the update, with the
-  optional notes; **Later** hides it until a newer latest is set.
+  notes; **Later** hides it until a newer version is out. **Set by the build
+  workflow**: every **Build macOS app** run uploads `latest.json` to the
+  `mac-latest` release after the DMGs, and the server reads it every 5
+  minutes (keeping the last good one if it can't).
 
 The app checks `GET /mac/version?version=<its version>` at launch and every
 hour, and reacts at once to a `426`. Lowering the minimum again lets a
 blocked app resume on its next check (**Check again**). Browsers and the
 plugin send no version and are never refused.
 
-Versions are the app's `package.json` version (major.minor.patch). To
-release: run **Build macOS app** with the new version (the workflow's
-`version` input), check the DMG, then set **Latest** to it, and **Minimum**
-too when older apps must stop. "Update" opens the DMG download for the
+Versions are the app's `package.json` version (major.minor.patch). Every
+build gets a new one: the workflow's `version` input, or, left empty,
+`<major>.<minor>.<run number>` from `package.json` (bump major or minor
+there by hand when you want). The workflow refuses a version that is not
+above the published one. To release: run **Build macOS app** (optionally
+with notes), and the latest updates itself; raise `scry-mac-min-version` in
+LaunchDarkly only when older apps must stop. "Update" opens the DMG download for the
 Mac's architecture (`SCRY_MAC_DOWNLOAD_ARM64`/`_X64`, default the
 `mac-latest` release); installing replaces the app in Applications. Updating
 in place, without the DMG, needs the app signed and notarized with an Apple
@@ -360,10 +380,13 @@ locally (one-time setup, step 1).
    ```
 
    (`cd server && go run .` works too: it finds `../public` and
-   `../claude-chat-logger`.) Open `http://localhost:8080/app`, sign in, and
-   create a project; copy its token.
+   `../claude-chat-logger`.) Add `SCRY_MAC_MIN_VERSION=` /
+   `SCRY_MAC_LATEST_VERSION=` to try the update screens without LaunchDarkly.
+   Open `http://localhost:8080/app` and sign in; projects and tokens are
+   created in the app (step 3).
 
-3. **Mac app**, in development (quit any installed Scry first; it holds 9999):
+3. **Mac app**, in development (quit any installed Scry first; it holds 9999).
+   After signing in, **New project** creates a project; copy its token:
 
    ```bash
    npm install

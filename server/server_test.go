@@ -25,6 +25,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/launchdarkly/go-sdk-common/v3/ldvalue"
+	ld "github.com/launchdarkly/go-server-sdk/v7"
+	"github.com/launchdarkly/go-server-sdk/v7/ldcomponents"
+	"github.com/launchdarkly/go-server-sdk/v7/testhelpers/ldtestdata"
 )
 
 const testClient = "web.apps.googleusercontent.com"
@@ -204,6 +209,15 @@ func (f *fixture) device(sub, email string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + tok}
 }
 
+// newProject creates a project through the Mac app (the only way) and
+// answers its ingest token.
+func (f *fixture) newProject(sub, email, name string) string {
+	f.t.Helper()
+	r := f.do("POST", "/projects", map[string]string{"name": name}, f.device(sub, email))
+	expect(f.t, r.status, 201, "create project "+string(r.body))
+	return r.json["token"].(string)
+}
+
 func (f *fixture) ingest(token, project, session string, lines ...string) resp {
 	return f.do("POST", "/ingest", strings.Join(lines, "\n")+"\n", map[string]string{
 		"Authorization": "Bearer " + token, "X-Project": project, "X-Session-Id": session, "Content-Type": "application/x-ndjson",
@@ -289,8 +303,15 @@ func TestGoogleSignIn(t *testing.T) {
 
 func TestProjectsArePerUser(t *testing.T) {
 	f := newFixture(t, nil)
-	a, b := f.signIn("1", "a@x.com"), f.signIn("2", "b@x.com")
-	r := f.do("POST", "/projects", map[string]string{"name": "work"}, a)
+	wa := f.signIn("1", "a@x.com")
+	// Only the Mac app creates projects and issues tokens; the web lists them
+	r := f.do("POST", "/projects", map[string]string{"name": "work"}, wa)
+	expect(t, r.status, 403, "web cannot create")
+	if !strings.Contains(r.json["error"].(string), "Scry Mac app") {
+		t.Fatalf("403 message: %s", r.json["error"])
+	}
+	a, b := f.device("1", "a@x.com"), f.device("2", "b@x.com")
+	r = f.do("POST", "/projects", map[string]string{"name": "work"}, a)
 	expect(t, r.status, 201, "create")
 	aTok := r.json["token"].(string)
 	// Names are per user: Bob can also have "work"
@@ -300,6 +321,8 @@ func TestProjectsArePerUser(t *testing.T) {
 	expect(t, f.do("POST", "/projects", map[string]string{"name": "work"}, a).status, 409, "duplicate")
 	expect(t, f.do("POST", "/projects", map[string]string{"name": "../x"}, a).status, 400, "bad name")
 	expect(t, len(f.do("GET", "/projects", nil, a).list), 1, "list")
+	expect(t, len(f.do("GET", "/projects", nil, wa).list), 1, "the web lists them")
+	expect(t, f.do("POST", "/projects/token", map[string]string{"name": "work"}, wa).status, 403, "web cannot rotate")
 	// Tokens write only to their owner's project
 	expect(t, f.ingest(aTok, "work", "s1", `{"kind":"prompt","prompt":"alice"}`).status, 200, "ingest a")
 	expect(t, f.ingest(bTok, "work", "s1", `{"kind":"prompt","prompt":"bob"}`).status, 200, "ingest b")
@@ -332,7 +355,7 @@ func TestProjectsArePerUser(t *testing.T) {
 func TestSyncDrainsTheSpool(t *testing.T) {
 	f := newFixture(t, nil)
 	web := f.signIn("1", "a@x.com")
-	tok := f.do("POST", "/projects", map[string]string{"name": "work"}, web).json["token"].(string)
+	tok := f.newProject("1", "a@x.com", "work")
 	dev := f.device("1", "a@x.com")
 
 	// Lines as sent, including ones that are not JSON, survive byte for byte
@@ -397,7 +420,7 @@ func TestSyncDrainsTheSpool(t *testing.T) {
 func TestQuotasAndSpoolCap(t *testing.T) {
 	f := newFixture(t, nil) // free 2000 bytes, spool 5000 bytes
 	web := f.signIn("1", "a@x.com")
-	tok := f.do("POST", "/projects", map[string]string{"name": "work"}, web).json["token"].(string)
+	tok := f.newProject("1", "a@x.com", "work")
 	line := `{"x":"` + strings.Repeat("a", 590) + `"}` // 598 bytes + newline
 	for i := 0; i < 3; i++ {
 		expect(t, f.ingest(tok, "work", "s", line).status, 200, "under the free allowance")
@@ -518,7 +541,7 @@ func TestAdminAndPersistence(t *testing.T) {
 	expect(t, r.json["grantedBytes"], 2*GB, "granted")
 	expect(t, r.json["allowanceBytes"], 2*GB+2000, "granted allowance")
 
-	tok := f.do("POST", "/projects", map[string]string{"name": "p"}, a).json["token"].(string)
+	tok := f.newProject("1", "a@x.com", "p")
 	expect(t, f.ingest(tok, "p", "s", `{"a":1}`).status, 200, "ingest")
 	// Everything survives a restart: users, tokens, usage, the spool
 	f.srv.Close()
@@ -545,8 +568,8 @@ func TestAdminAndPersistence(t *testing.T) {
 // already applied and deleted unread.
 func TestSegmentIDsOnlyGrow(t *testing.T) {
 	f := newFixture(t, nil)
-	web := f.signIn("1", "a@x.com")
-	tok := f.do("POST", "/projects", map[string]string{"name": "p"}, web).json["token"].(string)
+	f.signIn("1", "a@x.com")
+	tok := f.newProject("1", "a@x.com", "p")
 	dev := f.device("1", "a@x.com")
 	pull := func() []int64 {
 		ids := []int64{}
@@ -578,7 +601,7 @@ func TestSegmentIDsOnlyGrow(t *testing.T) {
 func TestDatabase(t *testing.T) {
 	f := newFixture(t, nil)
 	web := f.signIn("1", "A@x.com")
-	tok := f.do("POST", "/projects", map[string]string{"name": "work"}, web).json["token"].(string)
+	tok := f.newProject("1", "a@x.com", "work")
 	expect(t, f.ingest(tok, "work", "s", `{"a":1}`).status, 200, "ingest")
 	db := f.srv.store.db
 	var email string
@@ -670,32 +693,54 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
-// The Mac app update policy: set by admins, read by the app, and enforced
-// on the app's API calls below the minimum.
+// The Mac app update policy: the minimum from LaunchDarkly, the latest from
+// the release's latest.json; app calls below the minimum are refused.
 func TestMacVersionPolicy(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.MacLatestVersion = "1.1.0"; c.MacDownloadArm64 = "https://dl/arm64.dmg" })
+	// latest.json as the build workflow publishes it
+	var latestMu sync.Mutex
+	latestJSON := `{"version":"1.1.0","notes":"Faster search","build":"57","builtAt":"2026-12-01T10:00:00Z"}`
+	release := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		latestMu.Lock()
+		defer latestMu.Unlock()
+		io.WriteString(w, latestJSON)
+	}))
+	defer release.Close()
+	// LaunchDarkly, with the SDK's test data source instead of the network
+	td := ldtestdata.DataSource()
+	ldMin, err := newLDMinVersion("sdk-test", ld.Config{DataSource: td, Events: ldcomponents.NoEvents(), Offline: false}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ldMin.Close()
+	latest := &LatestSource{URL: release.URL, Client: http.DefaultClient}
+	f := newFixture(t, func(c *Config) {
+		c.MinVersion = ldMin
+		c.Latest = latest
+		c.MacDownloadArm64 = "https://dl/arm64.dmg"
+	})
+	if err := latest.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	// No flag yet: nothing is required; 1.0.0 is offered 1.1.0
 	r := f.do("GET", "/mac/version?version=1.0.0", nil, nil)
 	expect(t, r.status, 200, "public")
-	expect(t, r.json["required"], false, "no minimum set")
-	expect(t, r.json["available"], true, "below latest")
+	expect(t, [3]any{r.json["minimum"], r.json["required"], r.json["available"]}, [3]any{"", false, true}, "no minimum")
+	expect(t, r.json["notes"], "Faster search", "notes from latest.json")
 	expect(t, r.json["download"].(map[string]any)["arm64"], "https://dl/arm64.dmg", "download link")
+	expect(t, r.json["sources"].(map[string]any)["minimum"], "LaunchDarkly flag scry-mac-min-version", "minimum source")
 	expect(t, f.do("GET", "/mac/version?version=1.1.0", nil, nil).json["available"], false, "on latest")
 
-	admin := f.signIn("9", "admin@example.com")
-	user := f.signIn("1", "a@x.com")
-	expect(t, f.do("POST", "/admin/mac-version", map[string]string{"minimum": "1.0.5", "latest": "1.1.0"}, user).status, 403, "non-admin")
-	expect(t, f.do("POST", "/admin/mac-version", map[string]string{"minimum": "banana"}, admin).status, 400, "bad version")
-	expect(t, f.do("POST", "/admin/mac-version", map[string]string{"minimum": "2.0.0", "latest": "1.0.0"}, admin).status, 400, "latest below minimum")
-	r = f.do("POST", "/admin/mac-version", map[string]string{"minimum": "1.0.5", "latest": "1.2.0", "notes": "Faster search"}, admin)
-	expect(t, r.status, 200, "set")
+	// Setting the flag applies at once, with no restart
+	td.Update(td.Flag(minVersionFlag).ValueForAll(ldvalue.String("1.0.5")))
 	r = f.do("GET", "/mac/version?version=1.0.0", nil, nil)
-	expect(t, r.json["required"], true, "below minimum")
-	expect(t, r.json["notes"], "Faster search", "notes")
-	r = f.do("GET", "/mac/version?version=1.1.0", nil, nil)
+	expect(t, [2]any{r.json["minimum"], r.json["required"]}, [2]any{"1.0.5", true}, "below the LaunchDarkly minimum")
+	r = f.do("GET", "/mac/version?version=1.0.7", nil, nil)
 	expect(t, [2]any{r.json["required"], r.json["available"]}, [2]any{false, true}, "between minimum and latest")
 
 	// The app's API calls below the minimum are refused; others are not
 	dev := f.device("1", "a@x.com")
+	user := f.signIn("1", "a@x.com")
 	old := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.0"}
 	r = f.do("POST", "/sync/pull", map[string]any{}, old)
 	expect(t, r.status, 426, "old app refused")
@@ -704,19 +749,66 @@ func TestMacVersionPolicy(t *testing.T) {
 	}
 	ok := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.5"}
 	expect(t, f.do("POST", "/sync/pull", map[string]any{}, ok).status, 200, "minimum is fine")
-	expect(t, f.do("GET", "/me", nil, user).status, 200, "browsers have no version header")
+	expect(t, f.do("GET", "/me", nil, user).status, 200, "browsers send no version")
 	expect(t, f.do("GET", "/mac/version?version=1.0.0", nil, map[string]string{appVersionHeader: "1.0.0"}).status, 200, "the check itself is never refused")
 
-	// The policy survives a restart (settings table)
-	f.srv.Close()
-	srv2, err := NewServer(f.srv.cfg)
-	if err != nil {
-		t.Fatal(err)
+	// A flag value that is not a version, or a removed flag: fail open
+	td.Update(td.Flag(minVersionFlag).ValueForAll(ldvalue.String("soon")))
+	expect(t, f.do("POST", "/sync/pull", map[string]any{}, old).status, 200, "bad flag value ignored")
+
+	// A new build: the latest follows latest.json; a broken one keeps the last good
+	latestMu.Lock()
+	latestJSON = `{"version":"1.2.0"}`
+	latestMu.Unlock()
+	latest.Refresh()
+	expect(t, f.do("GET", "/mac/version", nil, nil).json["latest"], "1.2.0", "new latest")
+	latestMu.Lock()
+	latestJSON = `{"version":"banana"}`
+	latestMu.Unlock()
+	if latest.Refresh() == nil {
+		t.Fatal("a bad latest.json should be an error")
 	}
-	defer srv2.Close()
-	ts2 := httptest.NewServer(srv2)
-	defer ts2.Close()
-	f.ts.Close()
-	f.ts = ts2
-	expect(t, f.do("GET", "/mac/version", nil, nil).json["minimum"], "1.0.5", "persisted")
+	expect(t, f.do("GET", "/mac/version", nil, nil).json["latest"], "1.2.0", "last good kept")
+}
+
+// Without LaunchDarkly or a release, the env values apply (local development).
+func TestMacVersionFromEnv(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
+		c.MinVersion = staticMin("2.0.0")
+		c.Latest = &LatestSource{Override: "2.1.0"}
+	})
+	r := f.do("GET", "/mac/version?version=2.0.0", nil, nil)
+	expect(t, [4]any{r.json["minimum"], r.json["latest"], r.json["required"], r.json["available"]}, [4]any{"2.0.0", "2.1.0", false, true}, "env policy")
+	expect(t, r.json["sources"].(map[string]any)["latest"], "SCRY_MAC_LATEST_VERSION", "latest source")
+}
+
+// Per-project analytics: sessions, lines, bytes, activity and daily volume.
+func TestAnalytics(t *testing.T) {
+	f := newFixture(t, nil)
+	web := f.signIn("1", "a@x.com")
+	work := f.newProject("1", "a@x.com", "work")
+	f.newProject("1", "a@x.com", "idle")
+	expect(t, f.ingest(work, "work", "s1", `{"a":1}`, `{"b":2}`).status, 200, "s1")
+	expect(t, f.ingest(work, "work", "s2", `{"c":3}`).status, 200, "s2")
+	expect(t, f.ingest(work, "work", "s1", `{"d":4}`).status, 200, "s1 again")
+	r := f.do("GET", "/analytics", nil, web)
+	expect(t, r.status, 200, "analytics from the web")
+	projects := r.json["projects"].([]any)
+	expect(t, len(projects), 2, "both projects")
+	idle, w := projects[0].(map[string]any), projects[1].(map[string]any)
+	expect(t, [3]any{idle["name"], idle["sessions"], idle["lastActivityAt"]}, [3]any{"idle", 0, nil}, "idle project")
+	expect(t, [4]any{w["name"], w["sessions"], w["activeSessions7d"], w["lines"]}, [4]any{"work", 2, 2, 4}, "work totals")
+	expect(t, w["bytes"], 32, "bytes")
+	daily := r.json["daily"].([]any)
+	expect(t, len(daily), 1, "one day")
+	d := daily[0].(map[string]any)
+	expect(t, [4]any{d["day"], d["project"], d["lines"], d["bytes"]}, [4]any{r.json["today"], "work", 4, 32}, "today")
+	// Totals keep adding up across flushes, and other users see nothing of it
+	expect(t, f.ingest(work, "work", "s3", `{"e":5}`).status, 200, "s3")
+	r = f.do("GET", "/analytics", nil, web)
+	w = r.json["projects"].([]any)[1].(map[string]any)
+	expect(t, [2]any{w["sessions"], w["lines"]}, [2]any{3, 5}, "after more ingest")
+	other := f.do("GET", "/analytics", nil, f.signIn("2", "b@x.com"))
+	expect(t, len(other.json["projects"].([]any)), 0, "other user")
+	expect(t, f.do("GET", "/analytics", nil, nil).status, 401, "signed out")
 }
