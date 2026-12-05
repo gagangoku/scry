@@ -270,20 +270,18 @@
     .dlg pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: none; border: 0; padding: 0; flex: 1; }
     .notice { font-size: 12.5px; color: var(--warn); background: rgba(240,163,94,.1); border-radius: 8px; padding: 8px 10px; }
 
-    /* Refresh status (every 5 seconds) */
+    /* Refresh (every 5 seconds): a fixed-size icon, spinning while it works,
+       so nothing around it moves. */
     .refresh-status {
-      display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--panel-2); color: var(--muted); cursor: pointer; font-size: 12px; white-space: nowrap; min-width: 0;
+      display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; padding: 0;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); cursor: pointer;
     }
     .refresh-status:hover { background: var(--hover); color: var(--text); }
-    .refresh-status .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
-    .refresh-status .spin-icon { display: none; flex: none; }
-    .refresh-status.refreshing .spin-icon { display: block; animation: spin .8s linear infinite; }
-    .refresh-status.refreshing .status-dot { display: none; }
-    .refresh-status.error .status-dot { background: #ff6b6b; }
-    .refresh-status.error { color: #ff8a8a; }
-    .refresh-status.paused .status-dot { background: var(--faint); }
+    .refresh-status svg { transform-origin: 50% 50%; }
+    .refresh-status.refreshing svg { animation: spin .8s linear infinite; }
+    .refresh-status.error { color: #ff6b6b; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .refresh-status.refreshing svg { animation-duration: 2.4s; } }
     /* Menu */
     .menu-wrap { position: relative; }
     .menu-btn { padding: 6px 8px; }
@@ -418,10 +416,8 @@
     </label>
     <div class="spacer"></div>
     <button class="usage" id="account" hidden></button>
-    <button class="refresh-status" id="refresh" type="button" title="Refreshes every 5 seconds. Click to refresh now.">
-      <svg class="spin-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
-      <span class="status-dot"></span>
-      <span class="status-text hide-sm" id="refresh-text">Loading…</span>
+    <button class="refresh-status" id="refresh" type="button" title="Refreshes every 5 seconds. Click to refresh now." aria-label="Refresh">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
     </button>
     <div class="menu-wrap">
       <button class="icon-btn menu-btn" id="menu-btn" type="button" title="Menu" aria-haspopup="menu" aria-expanded="false" aria-label="Menu">
@@ -1379,18 +1375,10 @@
     const refresh = { state: 'idle', at: null, error: null, running: false };
     function renderRefresh() {
       const b = $('refresh');
-      const t = $('refresh-text');
-      b.className = 'refresh-status ' + refresh.state;
-      if (refresh.state === 'refreshing') t.textContent = 'Refreshing…';
-      else if (refresh.state === 'error') t.textContent = 'Offline · retrying';
-      else if (refresh.state === 'paused') t.textContent = 'Paused';
-      else if (refresh.at) {
-        const secs = Math.round((Date.now() - refresh.at) / 1000);
-        t.textContent = secs < 3 ? 'Up to date' : `Updated ${secs}s ago`;
-      } else t.textContent = 'Loading…';
+      b.className = 'refresh-status' + (refresh.state === 'refreshing' ? ' refreshing' : refresh.state === 'error' ? ' error' : '');
       b.title = refresh.state === 'error'
         ? `Could not refresh: ${refresh.error}. Retrying every 5 seconds; click to retry now.`
-        : `Refreshes every 5 seconds${refresh.at ? `; last ${new Date(refresh.at).toLocaleTimeString()}` : ''}. Click to refresh now.`;
+        : 'Refreshes every 5 seconds. Click to refresh now.';
     }
     async function refreshNow() {
       if (refresh.running) return;
@@ -1409,21 +1397,18 @@
         refresh.state = 'error';
         refresh.error = err.message;
       } finally {
-        // Keep "Refreshing…" readable instead of a flicker.
+        // Spin for at least half a second, so it never just twitches.
         const wait = Math.max(0, 500 - (Date.now() - started));
         setTimeout(() => { refresh.running = false; renderRefresh(); }, wait);
       }
     }
     $('refresh').addEventListener('click', () => { loadProjects(); refreshNow(); });
     setInterval(() => {
-      if (document.hidden) { if (refresh.state !== 'paused') { refresh.state = 'paused'; renderRefresh(); } return; }
-      refreshNow();
+      if (!document.hidden) refreshNow();
     }, REFRESH_MS);
     // Projects change rarely: every 30 seconds.
     setInterval(() => { if (!document.hidden) loadProjects(); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
-    // The "Updated Ns ago" label.
-    setInterval(() => { if (refresh.state === 'ok') renderRefresh(); }, 1000);
 
     // ---------- appearance ----------
     function currentTheme() { return store.get('scry.theme') || 'system'; }
