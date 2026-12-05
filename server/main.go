@@ -15,6 +15,9 @@
 //	SCRY_ADMIN_EMAILS              ','-separated admin Google emails
 //	SCRY_PUBLIC_URL                e.g. https://scry.teltrix.ai
 //	SCRY_FREE_MB (20), SCRY_SPOOL_MB (50), SCRY_PRICE_PER_GB_MONTH_USD (10)
+//	SCRY_MAC_MIN_VERSION, SCRY_MAC_LATEST_VERSION  Mac app update policy defaults
+//	                               (admins change them on the account page)
+//	SCRY_MAC_DOWNLOAD_ARM64, SCRY_MAC_DOWNLOAD_X64  DMG links (default: GitHub mac-latest)
 //	STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_GB
 package main
 
@@ -111,6 +114,10 @@ func main() {
 		Google: &GoogleVerifier{CertsURL: env("SCRY_GOOGLE_CERTS_URL", googleCertsURL), Client: httpClient},
 	}
 	cfg.Google.ClientIDs = cfg.ClientIDs
+	cfg.MacMinVersion = os.Getenv("SCRY_MAC_MIN_VERSION")
+	cfg.MacLatestVersion = os.Getenv("SCRY_MAC_LATEST_VERSION")
+	cfg.MacDownloadArm64 = env("SCRY_MAC_DOWNLOAD_ARM64", "https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-arm64.dmg")
+	cfg.MacDownloadX64 = env("SCRY_MAC_DOWNLOAD_X64", "https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg")
 	srv, err := NewServer(cfg)
 	if err != nil {
 		log.Fatalf("scry: %v", err)

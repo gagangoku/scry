@@ -95,6 +95,8 @@ app.whenReady().then(async () => {
     secrets,
     index,
     deviceName: os.hostname().replace(/\.local$/, ''),
+    appVersion: BUILD_INFO.version,
+    arch: process.arch,
     openUrl: (url) => shell.openExternal(url),
     oauth: new GoogleOAuth({
       clientId: CONFIG.GOOGLE_CLIENT_ID,

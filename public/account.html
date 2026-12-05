@@ -140,6 +140,18 @@
       <div id="token-box" hidden style="display:flex;flex-direction:column;gap:8px"></div>
     </section>
 
+    <section class="card" id="mac-version" hidden>
+      <h2>Mac app versions</h2>
+      <p>Apps below the <b>minimum</b> must update: they show an update screen, stop syncing, and the server refuses their requests. Apps below the <b>latest</b> are offered the update but keep working. Leave a field empty to turn that check off. Versions are the app's <code>package.json</code> version, e.g. 1.2.0.</p>
+      <form class="row" id="mac-version-form">
+        <label class="row" style="gap:6px;color:var(--muted)">Minimum <input type="text" id="mac-min" placeholder="none" style="width:100px" /></label>
+        <label class="row" style="gap:6px;color:var(--muted)">Latest <input type="text" id="mac-latest" placeholder="none" style="width:100px" /></label>
+        <input type="text" id="mac-notes" placeholder="What's new (shown with the update)" style="flex:1;min-width:200px" maxlength="2000" />
+        <button class="primary" type="submit">Save</button>
+      </form>
+      <div class="error" id="mac-version-error"></div>
+    </section>
+
     <section class="card" id="admin" hidden>
       <h2>Users</h2>
       <p id="admin-summary"></p>
@@ -364,6 +376,21 @@
       try { await api('POST', 'admin/users/credit', { email: $('credit-email').value, gb: Number($('credit-gb').value) }); await loadAdmin(); }
       catch (err) { $('credit-error').textContent = err.message; }
     });
+    async function loadMacVersion() {
+      const v = await api('GET', 'mac/version');
+      $('mac-version').hidden = false;
+      $('mac-min').value = v.minimum || '';
+      $('mac-latest').value = v.latest || '';
+      $('mac-notes').value = v.notes || '';
+    }
+    $('mac-version-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('mac-version-error').textContent = '';
+      const body = { minimum: $('mac-min').value.trim(), latest: $('mac-latest').value.trim(), notes: $('mac-notes').value.trim() };
+      if (body.minimum && !confirm(`Apps below ${body.minimum} will stop syncing until they update. Continue?`)) return;
+      try { await api('POST', 'admin/mac-version', body); await loadMacVersion(); flash('', 'Mac app versions saved. A new minimum applies on each app\'s next request; update offers show within an hour, or on the next launch.'); }
+      catch (err) { $('mac-version-error').textContent = err.message; }
+    });
     $('portal').addEventListener('click', async () => {
       try { location.href = (await api('POST', 'billing/portal', {})).url; }
       catch (err) { $('buy-error').textContent = err.message; }
@@ -385,7 +412,7 @@
       if (qs.has('billing')) history.replaceState(null, '', location.pathname + location.hash);
       if (location.hash === '#billing') $('billing').scrollIntoView();
       await loadProjects();
-      if (me.admin) await loadAdmin();
+      if (me.admin) { await loadAdmin(); loadMacVersion(); }
     })();
   </script>
 </body>

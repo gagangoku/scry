@@ -7,8 +7,15 @@ name: Build macOS app
 # https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg
 # Scry-mac.dmg stays on the release as a copy of the arm64 DMG for old links.
 # Runs only on demand, from the Actions tab (Run workflow).
+# The version input becomes the app's version (package.json), which the
+# server's update policy compares against: set it for every release.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version, e.g. 1.2.0 (empty: package.json as committed)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -33,6 +40,14 @@ jobs:
           cache-dependency-path: server/go.sum
 
       - run: npm ci
+
+      - name: Set the app version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must look like 1.2.0"; exit 1; }
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - run: npm test
 

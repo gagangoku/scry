@@ -269,6 +269,23 @@
     }
     .banner.full { background: rgba(255,107,107,.12); color: #ff8a8a; }
     .banner .primary { padding: 4px 12px; }
+    .banner.update { background: rgba(109,140,255,.12); color: var(--accent); }
+    .banner .later { background: none; border: 0; color: inherit; opacity: .8; cursor: pointer; text-decoration: underline; padding: 4px; }
+    /* A required update: covers the app; nothing else can be used. */
+    #update-required {
+      position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px;
+      background: radial-gradient(1200px 600px at 50% -10%, rgba(109,140,255,.18), transparent 60%), var(--bg);
+    }
+    .update-card {
+      width: min(440px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);
+      padding: 28px; display: flex; flex-direction: column; gap: 12px; text-align: center; align-items: center;
+    }
+    .update-card .big-orb { border-radius: 50%; background: radial-gradient(circle at 35% 30%, #c9d4ff, var(--accent) 45%, var(--accent-2) 100%); box-shadow: 0 0 40px rgba(109,140,255,.45); }
+    .update-card h1 { margin: 0; font-size: 19px; }
+    .update-card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .update-card .notes { white-space: pre-wrap; text-align: left; width: 100%; font-size: 13px; color: var(--text);
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .update-card .acct-row { justify-content: center; margin-top: 6px; }
 
     @media (max-width: 760px) {
       .usage .usage-text { display: none; }
@@ -310,7 +327,9 @@
       <span class="hide-sm">Refresh</span>
     </button>
   </header>
+  <div class="banner update" id="update-banner" hidden></div>
   <div class="banner" id="banner" hidden></div>
+  <div id="update-required" hidden></div>
 
   <main>
     <aside>
@@ -702,6 +721,7 @@
       syncing: 'Syncing…',
       error: `Sync failed, retrying: ${s.error}`,
       'signed-out': 'Signed out by the server: sign in again',
+      'update-required': 'Paused: this version of Scry needs an update',
     }[s.state] || s.state);
 
     // rerender: refresh an open account dialog too (after an action, not on
@@ -729,7 +749,50 @@
       route();
     }
 
+    // The server's update policy (cloud.update): required blocks the app,
+    // available shows a banner until dismissed for that version.
+    function renderUpdate() {
+      const u = cloud && cloud.update;
+      const block = $('update-required');
+      const banner = $('update-banner');
+      if (!u) { block.hidden = true; banner.hidden = true; return; }
+      if (u.required) {
+        const err = el('div', { className: 'error' });
+        block.replaceChildren(el('div', { className: 'update-card' },
+          el('div', { className: 'big-orb', style: 'width:52px;height:52px;margin:0' }),
+          el('h1', {}, 'Update required'),
+          el('p', {}, `This version of Scry (${u.current}) is no longer supported. Install Scry ${u.latest || u.minimum} to keep syncing your sessions. Your sessions on this Mac are safe.`),
+          u.notes ? el('div', { className: 'notes' }, u.notes) : null,
+          el('div', { className: 'acct-row' },
+            el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('download-update') }, 'Download update'),
+            el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
+              const r = await cloudAction('check-update');
+              if (r.error) err.textContent = r.error;
+              await loadCloud();
+            } }, 'Check again')),
+          el('p', { style: 'font-size:12px' }, 'Open the downloaded DMG, drag Scry into Applications and replace the old one, then reopen Scry.'),
+          err,
+        ));
+        block.hidden = false;
+        if (dlg.open) dlg.close();
+      } else {
+        block.hidden = true;
+      }
+      const dismissed = store.get('scry.update.dismissed');
+      if (!u.required && u.available && dismissed !== u.latest) {
+        banner.replaceChildren(
+          el('span', {}, `Scry ${u.latest} is available (you have ${u.current}).${u.notes ? ' ' + u.notes.split('\n')[0] : ''}`),
+          el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('download-update') }, 'Update'),
+          el('button', { className: 'later', type: 'button', onclick: () => { store.set('scry.update.dismissed', u.latest); renderUpdate(); } }, 'Later'),
+        );
+        banner.hidden = false;
+      } else {
+        banner.hidden = true;
+      }
+    }
+
     function renderCloud() {
+      renderUpdate();
       const b = $('account');
       const banner = $('banner');
       banner.hidden = true;

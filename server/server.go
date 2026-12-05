@@ -46,12 +46,18 @@ type Config struct {
 	Build         map[string]any
 	Stripe        *Stripe
 	Google        *GoogleVerifier
+	// Mac app update policy defaults (admins override them at runtime).
+	MacMinVersion    string
+	MacLatestVersion string
+	MacDownloadArm64 string
+	MacDownloadX64   string
 }
 
 type Server struct {
 	cfg        Config
 	store      *Store
 	mux        *http.ServeMux
+	handler    http.Handler
 	spoolBytes map[string]int64
 	waiters    map[string]chan struct{}
 	pluginOnce sync.Once
@@ -101,7 +107,7 @@ func (s *Server) Close() error {
 	return err
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
 
 func (s *Server) routes() {
 	m := http.NewServeMux()
@@ -136,6 +142,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /billing/portal", s.withUser(s.handlePortal))
 	m.HandleFunc("POST /billing/webhook", s.handleWebhook)
 
+	m.HandleFunc("GET /mac/version", s.handleMacVersion)
+	m.HandleFunc("POST /admin/mac-version", s.withUser(s.handleSetMacVersion))
 	m.HandleFunc("GET /admin/users", s.withUser(s.handleAdminUsers))
 	m.HandleFunc("POST /admin/users/credit", s.withUser(s.handleAdminCredit))
 
@@ -144,6 +152,7 @@ func (s *Server) routes() {
 		http.Error(w, "not found", http.StatusNotFound)
 	})
 	s.mux = m
+	s.handler = s.requireAppVersion(m)
 }
 
 // ---------- helpers ----------
@@ -429,6 +438,7 @@ func (s *Server) describeLocked(u *User) map[string]any {
 		"lastLoginAt":       u.LastLoginAt,
 		"billing":           s.cfg.Stripe.Enabled(),
 		"pricing":           s.pricing(),
+		"macVersion":        s.appPolicyLocked(),
 	}
 }
 

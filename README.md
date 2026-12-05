@@ -125,6 +125,9 @@ restore steps.
   ignored (Stripe does not guarantee order).
 - `GET /admin/users`, `POST /admin/users/credit {email, gb}` (admins: grant
   storage that does not expire, e.g. comps).
+- `GET /mac/version[?version=]` (public) and `POST /admin/mac-version
+  {minimum, latest, notes}`: the Mac app update policy (see below); app
+  requests below the minimum get `426`.
 
 POST routes that use the cookie only accept `application/json`, so a
 cross-site form cannot drive them.
@@ -277,6 +280,34 @@ mkdir -p ~/.jsonl-sessions/work && mv ~/.jsonl-sessions/*.jsonl ~/.jsonl-session
 
 On `402` (storage full) and `507` (the Mac has not synced for a while) it
 shows a toast and keeps the lines queued.
+
+## Mac app updates
+
+The server decides which app versions may run. Admins set two versions on
+the web account page (**Mac app versions**), stored in the database
+(defaults from `SCRY_MAC_MIN_VERSION` and `SCRY_MAC_LATEST_VERSION`):
+
+- **Minimum**: an app below it must update. It shows a full-screen *Update
+  required* screen with a download button, stops syncing, and the server
+  answers every request carrying its version (`X-Scry-App-Version`) with
+  `426` and the reason, so it holds even if the screen is bypassed. Sessions
+  already on the Mac stay readable once updated.
+- **Latest**: an app below it shows a banner offering the update, with the
+  optional notes; **Later** hides it until a newer latest is set.
+
+The app checks `GET /mac/version?version=<its version>` at launch and every
+hour, and reacts at once to a `426`. Lowering the minimum again lets a
+blocked app resume on its next check (**Check again**). Browsers and the
+plugin send no version and are never refused.
+
+Versions are the app's `package.json` version (major.minor.patch). To
+release: run **Build macOS app** with the new version (the workflow's
+`version` input), check the DMG, then set **Latest** to it, and **Minimum**
+too when older apps must stop. "Update" opens the DMG download for the
+Mac's architecture (`SCRY_MAC_DOWNLOAD_ARM64`/`_X64`, default the
+`mac-latest` release); installing replaces the app in Applications. Updating
+in place, without the DMG, needs the app signed and notarized with an Apple
+Developer ID first.
 
 ## Deployment
 

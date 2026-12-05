@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   device      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS settings (
+  key    TEXT PRIMARY KEY,
+  value  TEXT NOT NULL
+);
 PRAGMA user_version = 1;
 `
 
@@ -113,7 +117,7 @@ func LoadStore(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating the schema: %w", err)
 	}
-	s := &Store{db: db, dirtyUsers: map[string]bool{}}
+	s := &Store{db: db, dirtyUsers: map[string]bool{}, settings: map[string]string{}}
 	if err := s.importStateJSON(filepath.Join(dataDir, "state.json")); err != nil {
 		db.Close()
 		return nil, err
@@ -176,6 +180,19 @@ func (s *Store) loadAll() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	rows, err = s.db.Query(`SELECT key, value FROM settings`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			rows.Close()
+			return err
+		}
+		s.settings[k] = v
+	}
+	rows.Close()
 	rows, err = s.db.Query(`SELECT token_hash, user_id, expires_at, device FROM sessions WHERE expires_at > ?`, fmtTime(time.Now()))
 	if err != nil {
 		return err
@@ -265,6 +282,15 @@ func (s *Store) deleteSessionLocked(hash string) error {
 	delete(s.state.Sessions, hash)
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hash)
 	return err
+}
+
+// setSettingLocked stores a server setting (e.g. the Mac app's minimum version).
+func (s *Store) setSettingLocked(key, value string) error {
+	if _, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+		return err
+	}
+	s.settings[key] = value
+	return nil
 }
 
 // touchLocked marks a user's counters (usage, last sync) for the next Flush.

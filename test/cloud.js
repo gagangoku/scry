@@ -139,6 +139,7 @@ async function until(fn, what, ms = 10000) {
       SCRY_PUBLIC_DIR: path.join(ROOT, 'public'), SCRY_PLUGIN_DIR: path.join(ROOT, 'claude-chat-logger'),
       SCRY_GOOGLE_CLIENT_ID: WEB_ID, SCRY_GOOGLE_DESKTOP_CLIENT_ID: DESKTOP_ID,
       SCRY_GOOGLE_CERTS_URL: `${urlOf(google)}/certs`, SCRY_FREE_MB: '1',
+      SCRY_MAC_MIN_VERSION: '0.5.0', SCRY_MAC_LATEST_VERSION: '1.2.0',
     },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
@@ -166,7 +167,7 @@ async function until(fn, what, ms = 10000) {
   const index = new SearchIndex({ file: path.join(appDir, 'index.json'), dirs: [dataDir] });
   const driveFetch = (u, opts) => fetch(String(u).replace('https://www.googleapis.com', urlOf(drive)), opts);
   const makeCloud = () => new Cloud({
-    serverUrl, dataDir, appDir, oauth, secrets, index, deviceName: 'Test Mac', syncWaitSec: 2,
+    serverUrl, dataDir, appDir, oauth, secrets, index, deviceName: 'Test Mac', syncWaitSec: 2, appVersion: '1.0.0', arch: 'arm64',
     openUrl: async (u) => { if (u.startsWith('http://127.0.0.1') && u.includes('/app')) opened.push(u); else return oauth.openUrl(u); },
     fetchImpl: driveFetch,
   });
@@ -175,6 +176,11 @@ async function until(fn, what, ms = 10000) {
 
   let st = await cloud.status();
   assert.strictEqual(st.signedIn, false);
+  // Update policy from the server: 1.0.0 is above the minimum, below the latest
+  await cloud.updater.check();
+  st = await cloud.status();
+  assert.deepStrictEqual([st.update.required, st.update.available, st.update.latest], [false, true, '1.2.0']);
+  assert.match(st.update.downloadUrl, /Scry-mac-arm64\.dmg$/);
   await assert.rejects(cloud.action('create-project', { name: 'x' }), /sign in/);
 
   // Sign in: Google consent, then a device token from the scry server
@@ -284,6 +290,29 @@ async function until(fn, what, ms = 10000) {
     deviceName: 'Test Mac', openUrl: async () => {},
   });
   await assert.rejects(offline.action('signin'), new RegExp(`^Error: scry server: could not reach 127\\.0\\.0\\.1:${closedPort} \\(ECONNREFUSED`));
+
+  // An app below the minimum: the update is required, and the server refuses
+  // its calls (426) with the reason, sign-in included
+  const old = new Cloud({
+    serverUrl, dataDir, appDir: path.join(tmp, 'mac', 'app3'), oauth, secrets, deviceName: 'Old Mac',
+    openUrl: async () => {}, appVersion: '0.4.9', arch: 'x64',
+  });
+  await old.updater.check();
+  assert.strictEqual(old.updater.status.required, true);
+  assert.match(old.updater.status.downloadUrl, /Scry-mac-x64\.dmg$/);
+  await assert.rejects(old.action('signin'), /this version of Scry \(0\.4\.9\) is no longer supported: update to 0\.5\.0 or later/);
+  // A 426 during sync stops the loop and marks the update required
+  const { SyncClient } = require('../lib/sync');
+  let policy = null;
+  const sc = new SyncClient({
+    serverUrl: 'http://x', dataDir, stateFile: path.join(tmp, 'sync426.json'), getToken: () => 'scryd_x',
+    fetchImpl: async () => new Response(JSON.stringify({ error: 'update to 2.0.0', minimum: '2.0.0' }), { status: 426 }),
+    onUpdateRequired: (p) => { policy = p; },
+  });
+  sc.start();
+  await until(() => sc.status.state === 'update-required', 'sync stops on 426');
+  assert.strictEqual(sc.running, false);
+  assert.strictEqual(policy.minimum, '2.0.0');
 
   cloud.stop();
   for (const s of [ui, google, drive]) s.close();

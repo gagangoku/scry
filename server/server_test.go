@@ -653,3 +653,70 @@ func TestImportStateJSON(t *testing.T) {
 	expect(t, f.do("GET", "/me", nil, map[string]string{"Cookie": sessionCookie + "=dead"}).status, 401, "expired session not imported")
 	expect(t, f.ingest("scry_old", "work", "s", `{"a":1}`).status, 200, "imported project token works")
 }
+
+func TestCompareVersions(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+		ok   bool
+	}{
+		{"1.2.3", "1.2.3", 0, true}, {"1.2.3", "1.10.0", -1, true}, {"2.0.0", "1.99.99", 1, true},
+		{"v1.2.3", "1.2.3", 0, true}, {"1.2.3-beta", "1.2.3", 0, true}, {"1.2", "1.2.0", 0, false}, {"", "1.0.0", 0, false},
+	} {
+		got, ok := compareVersions(c.a, c.b)
+		if got != c.want || ok != c.ok {
+			t.Errorf("compare(%q, %q) = %d,%v; want %d,%v", c.a, c.b, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// The Mac app update policy: set by admins, read by the app, and enforced
+// on the app's API calls below the minimum.
+func TestMacVersionPolicy(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.MacLatestVersion = "1.1.0"; c.MacDownloadArm64 = "https://dl/arm64.dmg" })
+	r := f.do("GET", "/mac/version?version=1.0.0", nil, nil)
+	expect(t, r.status, 200, "public")
+	expect(t, r.json["required"], false, "no minimum set")
+	expect(t, r.json["available"], true, "below latest")
+	expect(t, r.json["download"].(map[string]any)["arm64"], "https://dl/arm64.dmg", "download link")
+	expect(t, f.do("GET", "/mac/version?version=1.1.0", nil, nil).json["available"], false, "on latest")
+
+	admin := f.signIn("9", "admin@example.com")
+	user := f.signIn("1", "a@x.com")
+	expect(t, f.do("POST", "/admin/mac-version", map[string]string{"minimum": "1.0.5", "latest": "1.1.0"}, user).status, 403, "non-admin")
+	expect(t, f.do("POST", "/admin/mac-version", map[string]string{"minimum": "banana"}, admin).status, 400, "bad version")
+	expect(t, f.do("POST", "/admin/mac-version", map[string]string{"minimum": "2.0.0", "latest": "1.0.0"}, admin).status, 400, "latest below minimum")
+	r = f.do("POST", "/admin/mac-version", map[string]string{"minimum": "1.0.5", "latest": "1.2.0", "notes": "Faster search"}, admin)
+	expect(t, r.status, 200, "set")
+	r = f.do("GET", "/mac/version?version=1.0.0", nil, nil)
+	expect(t, r.json["required"], true, "below minimum")
+	expect(t, r.json["notes"], "Faster search", "notes")
+	r = f.do("GET", "/mac/version?version=1.1.0", nil, nil)
+	expect(t, [2]any{r.json["required"], r.json["available"]}, [2]any{false, true}, "between minimum and latest")
+
+	// The app's API calls below the minimum are refused; others are not
+	dev := f.device("1", "a@x.com")
+	old := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.0"}
+	r = f.do("POST", "/sync/pull", map[string]any{}, old)
+	expect(t, r.status, 426, "old app refused")
+	if !strings.Contains(r.json["error"].(string), "update to 1.0.5 or later") {
+		t.Fatalf("426 message: %s", r.json["error"])
+	}
+	ok := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.5"}
+	expect(t, f.do("POST", "/sync/pull", map[string]any{}, ok).status, 200, "minimum is fine")
+	expect(t, f.do("GET", "/me", nil, user).status, 200, "browsers have no version header")
+	expect(t, f.do("GET", "/mac/version?version=1.0.0", nil, map[string]string{appVersionHeader: "1.0.0"}).status, 200, "the check itself is never refused")
+
+	// The policy survives a restart (settings table)
+	f.srv.Close()
+	srv2, err := NewServer(f.srv.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv2.Close()
+	ts2 := httptest.NewServer(srv2)
+	defer ts2.Close()
+	f.ts.Close()
+	f.ts = ts2
+	expect(t, f.do("GET", "/mac/version", nil, nil).json["minimum"], "1.0.5", "persisted")
+}
