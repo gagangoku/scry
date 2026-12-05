@@ -3,3 +3,5 @@ dist/
 build-info.json
 server/server
 server/scry-server
+/scry-server
+/.dev-data/

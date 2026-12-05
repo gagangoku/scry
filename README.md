@@ -49,7 +49,7 @@ set the numbers.
 ## Server
 
 ```bash
-cd server && go run .
+cd server && go run .   # or see "Run it all locally" below
 ```
 
 Configured by environment:
@@ -279,6 +279,76 @@ Setup:
 
 The Go server does not read the old Node server's files (`/data/<project>/*.jsonl`,
 `/data/.scry/`); copy them into a Mac's `~/.jsonl-sessions/` to keep them.
+
+## Run it all locally
+
+The Mac app's own local server uses port 9999, so run the scry server on
+another port (8080 here). Google sign-in needs real OAuth clients, even
+locally (one-time setup, step 1).
+
+1. **Google Cloud Console** (any project): enable the **Google Drive API**;
+   on the OAuth consent screen add the `drive.appdata` scope and yourself as a
+   test user; create two OAuth clients:
+   - *Web application*, authorized JavaScript origin `http://localhost:8080`
+     (use `localhost`, not `127.0.0.1`);
+   - *Desktop app* (its loopback redirect needs no setup).
+
+2. **Server**, from the repository root:
+
+   ```bash
+   (cd server && go build -o ../scry-server .)
+   SCRY_DATA_DIR=$PWD/.dev-data PORT=8080 \
+   SCRY_GOOGLE_CLIENT_ID=<web client id> \
+   SCRY_GOOGLE_DESKTOP_CLIENT_ID=<desktop client id> \
+   SCRY_ADMIN_EMAILS=<your gmail> \
+   ./scry-server
+   ```
+
+   (`cd server && go run .` works too: it finds `../public` and
+   `../claude-chat-logger`.) Open `http://localhost:8080/app`, sign in, and
+   create a project; copy its token.
+
+3. **Mac app**, in development (quit any installed Scry first; it holds 9999):
+
+   ```bash
+   npm install
+   SCRY_SERVER_URL=http://localhost:8080 \
+   SCRY_GOOGLE_DESKTOP_CLIENT_ID=<desktop client id> \
+   SCRY_GOOGLE_DESKTOP_CLIENT_SECRET=<desktop client secret> \
+   npm start
+   ```
+
+   Or as a real app bundle: write `build-info.json` (git-ignored) with
+   `{"serverUrl":"http://localhost:8080","googleClientId":"...","googleClientSecret":"..."}`,
+   then `npx electron-builder --mac --dir` and open `dist/mac-arm64/Scry.app`
+   (`dist/mac/Scry.app` on Intel). `npm run dist:mac` builds the DMGs.
+
+4. **Send sessions**: point a Claude Code at it (`SCRY_INGEST_URL=http://localhost:8080/ingest`,
+   `SCRY_PROJECT`, `SCRY_INGEST_TOKEN`, with the plugin from
+   `http://localhost:8080/plugin`), or post lines by hand:
+
+   ```bash
+   curl -X POST http://localhost:8080/ingest \
+     -H "Authorization: Bearer $TOKEN" -H 'X-Project: work' -H 'X-Session-Id: s1' \
+     --data-binary '{"kind":"prompt","prompt":"hello flamingo"}'
+   ```
+
+What to check: the session shows up in the app within seconds and search
+finds `flamingo`; `.dev-data/spool/g_*/` is empty again (deleted once synced)
+and the web page says 0 KB waiting; quit the app, send more, and it syncs on
+the next launch; **Back up now** then **Restore** (after deleting a file in
+`~/.jsonl-sessions/`) in the account dialog; your backup shows under
+drive.google.com → Settings → Manage apps → Scry (hidden app data). Limits:
+restart the server with `SCRY_FREE_MB=1` and post over 1 MB for the `402`,
+or with `SCRY_SPOOL_MB=1` and the app quit for the `507`.
+
+Billing, with Stripe in test mode: create the price with
+`stripe prices create --unit-amount 1000 --currency usd -d "recurring[interval]=month" -d "product_data[name]=Scry storage"`,
+enable the customer portal in the test dashboard (Settings → Billing →
+Customer portal), run `stripe listen --forward-to localhost:8080/billing/webhook`,
+and start the server with `STRIPE_SECRET_KEY=sk_test_...`,
+`STRIPE_PRICE_GB=price_...` and the `whsec_...` that `stripe listen` prints.
+Pay with card `4242 4242 4242 4242`.
 
 ## Test
 

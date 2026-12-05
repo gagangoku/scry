@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,6 +54,16 @@ func envInt(k string, def int) int {
 	return def
 }
 
+// findDir answers name, or ../name when run from server/ (go run .).
+func findDir(name string) string {
+	if _, err := os.Stat(name); err != nil {
+		if _, err := os.Stat(filepath.Join("..", name)); err == nil {
+			return filepath.Join("..", name)
+		}
+	}
+	return name
+}
+
 func main() {
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	web := os.Getenv("SCRY_GOOGLE_CLIENT_ID")
@@ -67,8 +78,8 @@ func main() {
 	}
 	cfg := Config{
 		DataDir:       env("SCRY_DATA_DIR", "/data"),
-		PublicDir:     env("SCRY_PUBLIC_DIR", "public"),
-		PluginDir:     env("SCRY_PLUGIN_DIR", "claude-chat-logger"),
+		PublicDir:     env("SCRY_PUBLIC_DIR", findDir("public")),
+		PluginDir:     env("SCRY_PLUGIN_DIR", findDir("claude-chat-logger")),
 		WebClientID:   web,
 		ClientIDs:     []string{web, os.Getenv("SCRY_GOOGLE_DESKTOP_CLIENT_ID")},
 		AdminEmails:   admins,
