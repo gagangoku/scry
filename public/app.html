@@ -278,10 +278,10 @@
     }
     .refresh-status:hover { background: var(--hover); color: var(--text); }
     .refresh-status svg { transform-origin: 50% 50%; }
-    .refresh-status.refreshing svg { animation: spin .8s linear infinite; }
+    /* One full turn is half a second; a refresh always ends on a whole turn. */
+    .refresh-status.refreshing svg { animation: spin .5s linear infinite; }
     .refresh-status.error { color: #ff6b6b; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) { .refresh-status.refreshing svg { animation-duration: 2.4s; } }
     /* Menu */
     .menu-wrap { position: relative; }
     .menu-btn { padding: 6px 8px; }
@@ -1397,9 +1397,21 @@
         refresh.state = 'error';
         refresh.error = err.message;
       } finally {
-        // Spin for at least half a second, so it never just twitches.
-        const wait = Math.max(0, 500 - (Date.now() - started));
-        setTimeout(() => { refresh.running = false; renderRefresh(); }, wait);
+        // Stop only when the current turn completes: every spin is at least
+        // one whole turn (half a second) and ends upright, never cut off.
+        const svg = $('refresh').querySelector('svg');
+        let done = false;
+        const stop = () => {
+          if (done) return;
+          done = true;
+          svg.removeEventListener('animationiteration', stop);
+          refresh.running = false;
+          renderRefresh();
+        };
+        svg.addEventListener('animationiteration', stop);
+        // If animation events do not come (e.g. animations disabled), stop
+        // after the half-second minimum anyway.
+        setTimeout(stop, Math.max(0, 500 - (Date.now() - started)) + 600);
       }
     }
     $('refresh').addEventListener('click', () => { loadProjects(); refreshNow(); });
