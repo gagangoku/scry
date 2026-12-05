@@ -127,6 +127,10 @@ function post(port, body, headers = {}) {
   assert.strictEqual(sess.lines.length, 3);
   assert.strictEqual(sess.lines[1].data.response, 'alpha two');
   assert.strictEqual(await readSession({ dataDir, project: 'work', id: 'nope' }), null);
+  // Only lines after a given line (the UI's refresh of an open session)
+  const tail = await readSession({ dataDir, project: 'work', id: 's1', after: 2 });
+  assert.deepStrictEqual(tail.lines.map((l) => l.line), [3]);
+  assert.strictEqual(tail.totalLines, sess.totalLines);
   assert.strictEqual(list[0].webUrl, null);
 
   // Cloud sessions carry their claude.ai web chat URL: from a session_01... id,

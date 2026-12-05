@@ -183,6 +183,18 @@ viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
   Stripe Checkout in the browser) or changing the GB, the Billing Portal, sync state and what is waiting on the
   server, backup status and schedule, sign out. **New project** and **Token**
   create and rotate tokens on the server when signed in.
+- **Menu** (top right): **Analytics** (on this Mac: sessions, activity,
+  projects and size on disk; synced to the account: per-project totals and a
+  30-day chart, from the server's `/analytics`), **Appearance** (System,
+  Light or Dark; remembered, and the native window follows), and **About
+  Scry** (version, build, commit, build time, platform, server, account,
+  sessions folder, update status and **Check for updates**).
+- **Auto refresh** every 5 seconds while the window is visible: the session
+  list (re-rendered only when it changed), new lines of the open session
+  (appended in place; the view follows them only if you were at the bottom),
+  and the account. The header shows *Refreshing…*, *Up to date* /
+  *Updated Ns ago*, *Offline · retrying*, or *Paused* while hidden; click it
+  to refresh now. Projects refresh every 30 seconds.
 - Signed out, the app still works on local data, and its local
   `/ingest` (projects created in the app, `http://127.0.0.1:9999/ingest`)
   still accepts lines from a plugin on the same Mac.

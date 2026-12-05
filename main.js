@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme } = require('electron');
 const path = require('path');
 const os = require('os');
 const { createIngestServer } = require('./lib/core');
@@ -96,6 +96,9 @@ app.whenReady().then(async () => {
     index,
     deviceName: os.hostname().replace(/\.local$/, ''),
     appVersion: BUILD_INFO.version,
+    // The UI's Appearance setting drives the native window (title bar,
+    // scrollbars, dialogs) too.
+    onTheme: (theme) => { nativeTheme.themeSource = theme; },
     arch: process.arch,
     openUrl: (url) => shell.openExternal(url),
     oauth: new GoogleOAuth({
