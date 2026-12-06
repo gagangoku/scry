@@ -22,14 +22,14 @@
       "package.json",
       "build-info.json",
       "lib/**",
-      "models/**",
       "public/**",
       "claude-chat-logger/**",
       "!node_modules/onnxruntime-web/{lib,docs}/**",
       "!node_modules/onnxruntime-web/dist/*.map",
       "!node_modules/onnxruntime-web/dist/ort.{all,webgl,webgpu,jspi,bundle,wasm,min,mjs,js}*",
       "!node_modules/onnxruntime-web/dist/ort.node.min.mjs",
-      "!node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{jsep,jspi,asyncify}.*"
+      "!node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{jsep,jspi,asyncify}.*",
+      "!models/**"
     ],
     "asar": false,
     "mac": {

@@ -261,6 +261,29 @@
     .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
     .understood .chip { font-weight: 500; }
     .results-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
+    .results-note .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+    /* Smart search set-up: header chip and dialog */
+    .smart-chip {
+      display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; flex: none;
+      border: 1px solid var(--border); background: var(--panel-2); cursor: pointer; color: var(--muted); font-size: 12px; white-space: nowrap;
+    }
+    .smart-chip:hover { background: var(--hover); color: var(--text); }
+    .smart-chip.off { border-color: var(--accent); color: var(--accent); }
+    .smart-chip.error { border-color: #ff6b6b; color: #ff6b6b; }
+    .smart-chip .meter { width: 44px; height: 5px; }
+    .smart-chip .spark { width: 13px; height: 13px; flex: none; }
+    .steps { display: flex; flex-direction: column; gap: 10px; margin: 2px 0; }
+    .step { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
+    .step .mark { width: 18px; height: 18px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+      border: 1.5px solid var(--border); color: var(--faint); font-size: 11px; margin-top: 1px; }
+    .step.active .mark { border-color: var(--accent); color: var(--accent); }
+    .step.active .mark::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+    .step.done .mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .step.failed .mark { border-color: #ff6b6b; color: #ff6b6b; }
+    .step .body { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .step .body b { font-weight: 600; color: var(--text); }
+    .step .sub { color: var(--muted); font-size: 12px; }
+    .smart-example { font-style: italic; color: var(--text); }
 
     /* Project dialog */
     dialog {
@@ -444,6 +467,7 @@
       <kbd class="hide-sm">/</kbd>
     </label>
     <div class="spacer"></div>
+    <button class="smart-chip" id="smart-chip" type="button" hidden></button>
     <button class="usage" id="account" hidden></button>
     <button class="refresh-status" id="refresh" type="button" title="Refreshes every 5 seconds. Click to refresh now." aria-label="Refresh">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
@@ -463,6 +487,8 @@
             <button type="button" data-theme-choice="dark">Dark</button>
           </div>
         </div>
+        <button class="menu-item" type="button" role="menuitem" id="menu-smart">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Smart search</button>
         <button class="menu-item" type="button" role="menuitem" id="menu-about">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>About Scry</button>
       </div>
@@ -523,6 +549,10 @@
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
       smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
+      smartStatus: () => getJson('smart/status'),
+      // Both answer the status, or throw.
+      smartSetup: () => postJson('smart/setup', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
+      smartCancel: () => postJson('smart/cancel', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
     };
 
     const $ = (id) => document.getElementById(id);
@@ -1375,6 +1405,147 @@
       dlg.dataset.kind = 'account';
     }
 
+    // ---------- smart search set-up ----------
+    // The model is not in the app: the user sets smart search up once, which
+    // downloads it (about 34 MB) and then reads every session in the
+    // background. GET /smart/status: { phase: off | downloading | indexing |
+    // ready | error, error, download: { received, total }, sessions, chunks,
+    // embedded }. The header chip shows progress and opens the dialog; it
+    // hides once ready.
+    let smartStatus = null;
+    const smartPct = (a, b) => Math.min(100, Math.floor((100 * a) / Math.max(1, b)));
+    const mb = (n) => (n / 1e6).toFixed(1);
+    function sparkIcon() {
+      const span = el('span');
+      span.innerHTML = '<svg class="spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>';
+      return span.firstChild;
+    }
+    function smartMeter(a, b) {
+      return el('span', { className: 'meter' }, el('i', { style: `width:${smartPct(a, b)}%` }));
+    }
+    function renderSmartChip() {
+      const chip = $('smart-chip');
+      const st = smartStatus;
+      chip.hidden = !st || st.phase === 'ready';
+      if (chip.hidden) return;
+      chip.className = 'smart-chip ' + st.phase;
+      chip.innerHTML = '';
+      if (st.phase === 'off') {
+        chip.append(sparkIcon(), 'Set up smart search');
+        chip.title = 'Find sessions by describing them. Downloads a 34 MB model once.';
+      } else if (st.phase === 'downloading') {
+        chip.append(sparkIcon(), `Downloading model ${smartPct(st.download.received, st.download.total)}%`, smartMeter(st.download.received, st.download.total));
+        chip.title = `Smart search: downloading the model, ${mb(st.download.received)} of ${mb(st.download.total)} MB`;
+      } else if (st.phase === 'indexing') {
+        chip.append(sparkIcon(), `Indexing ${smartPct(st.embedded, st.chunks)}%`, smartMeter(st.embedded, st.chunks));
+        chip.title = `Smart search: read ${st.embedded.toLocaleString()} of ${st.chunks.toLocaleString()} passages from ${st.sessions.toLocaleString()} sessions`;
+      } else {
+        chip.append(sparkIcon(), 'Smart search: needs attention');
+        chip.title = st.error || 'Smart search could not be set up';
+      }
+    }
+    function setSmartStatus(st) {
+      smartStatus = st;
+      renderSmartChip();
+      if (dlg.open && dlg.dataset.kind === 'smart') renderSmartDialog();
+    }
+    async function loadSmartStatus() {
+      try { setSmartStatus(await scry.smartStatus()); } catch (_) { setSmartStatus(null); }
+    }
+
+    function step(state, title, ...body) {
+      return el('div', { className: 'step ' + state },
+        el('span', { className: 'mark' }, state === 'done' ? '✓' : state === 'failed' ? '!' : ''),
+        el('div', { className: 'body' }, el('b', {}, title), ...body));
+    }
+    function renderSmartDialog() {
+      const st = smartStatus;
+      if (!st) {
+        openDialog(el('h2', {}, 'Smart search'), el('p', {}, 'Smart search is not available right now.'),
+          el('div', { className: 'actions' }, el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Close')));
+        dlg.dataset.kind = 'smart';
+        return;
+      }
+      const close = (label = 'Close') => el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, label);
+      const setupBtn = (label) => el('button', {
+        className: 'primary', type: 'button',
+        onclick: async (e) => {
+          e.target.disabled = true;
+          try { setSmartStatus(await scry.smartSetup()); } catch (err) { e.target.disabled = false; e.target.textContent = `Could not start: ${err.message}. Try again`; }
+        },
+      }, label);
+      const intro = [
+        el('p', {}, 'Find a session by describing it in your own words, like ',
+          el('span', { className: 'smart-example' }, '“i was working on the login bug sometime last week, late at night”'),
+          '. Scry matches what sessions are about, including synonyms, not just the exact words.'),
+      ];
+      const dl = st.download;
+      const downloaded = st.phase === 'indexing' || st.phase === 'ready' || (st.phase === 'error' && dl.received >= dl.total);
+      const steps = el('div', { className: 'steps' },
+        step(
+          downloaded ? 'done' : st.phase === 'downloading' ? 'active' : st.phase === 'error' ? 'failed' : '',
+          'Download the language model',
+          el('span', { className: 'sub' }, downloaded
+            ? `bge-small-en-v1.5, ${mb(dl.total)} MB, verified.`
+            : st.phase === 'downloading'
+              ? `${mb(dl.received)} of ${mb(dl.total)} MB from Hugging Face`
+              : `${mb(dl.total)} MB, once, from Hugging Face. It runs on this Mac.`),
+          st.phase === 'downloading' ? el('span', { className: 'meter big' }, el('i', { style: `width:${smartPct(dl.received, dl.total)}%` })) : null,
+        ),
+        step(
+          st.phase === 'ready' ? 'done' : st.phase === 'indexing' ? 'active' : '',
+          'Read your sessions',
+          el('span', { className: 'sub' }, st.phase === 'ready'
+            ? `${st.sessions.toLocaleString()} sessions, ${st.chunks.toLocaleString()} passages. New sessions are read as they arrive.`
+            : st.phase === 'indexing'
+              ? `${st.embedded.toLocaleString()} of ${st.chunks.toLocaleString()} passages from ${st.sessions.toLocaleString()} sessions, newest first. Search already uses what is done.`
+              : 'In the background, newest sessions first. Nothing about your sessions leaves this Mac.'),
+          st.phase === 'indexing' ? el('span', { className: 'meter big' }, el('i', { style: `width:${smartPct(st.embedded, st.chunks)}%` })) : null,
+        ),
+      );
+      const parts = [];
+      if (st.phase === 'off') {
+        parts.push(el('h2', {}, 'Set up smart search'), ...intro, steps,
+          el('p', {}, 'Until then, smart search matches words and times only. You can set it up later from the menu.'),
+          el('div', { className: 'actions' },
+            el('button', { className: 'icon-btn', type: 'button', onclick: () => dlg.close() }, 'Not now'),
+            setupBtn(`Download ${mb(dl.total)} MB and set up`)));
+      } else if (st.phase === 'downloading') {
+        parts.push(el('h2', {}, 'Setting up smart search'), steps,
+          el('p', {}, 'You can close this: set-up carries on in the background, and the header shows its progress.'),
+          el('div', { className: 'actions' },
+            el('button', { className: 'icon-btn', type: 'button', onclick: () => scry.smartCancel().then(setSmartStatus).catch(() => {}) }, 'Cancel download'),
+            close('Hide')));
+      } else if (st.phase === 'indexing') {
+        parts.push(el('h2', {}, 'Setting up smart search'), steps,
+          el('p', {}, 'This takes a few minutes for a large history, using part of the CPU. You can keep using Scry, and close this.'),
+          el('div', { className: 'actions' }, close('Hide')));
+      } else if (st.phase === 'ready') {
+        parts.push(el('h2', {}, 'Smart search is ready'), ...intro, steps, el('div', { className: 'actions' }, close('Done')));
+      } else {
+        parts.push(el('h2', {}, 'Smart search could not be set up'), steps,
+          el('div', { className: 'notice' }, st.error || 'Something went wrong.'),
+          el('p', {}, 'Check the internet connection and try again. Smart search matches words and times meanwhile.'),
+          el('div', { className: 'actions' },
+            el('button', { className: 'icon-btn', type: 'button', onclick: () => { scry.smartCancel().then(setSmartStatus).catch(() => {}); dlg.close(); } }, 'Not now'),
+            setupBtn('Try again')));
+      }
+      openDialog(...parts);
+      dlg.dataset.kind = 'smart';
+    }
+    // Updates every second while open.
+    let smartPoll = null;
+    async function smartDialog() {
+      if (!smartStatus) await loadSmartStatus();
+      renderSmartDialog();
+      clearInterval(smartPoll);
+      smartPoll = setInterval(() => {
+        if (!dlg.open || dlg.dataset.kind !== 'smart') { clearInterval(smartPoll); return; }
+        loadSmartStatus();
+      }, 1000);
+    }
+    $('smart-chip').addEventListener('click', smartDialog);
+
     // ---------- routing ----------
     function setHash(params) {
       const h = new URLSearchParams(params).toString();
@@ -1694,7 +1865,7 @@
       } catch (err) {
         if (seq !== searchSeq) return;
         // No smart index (an old app process, or it failed): exact search.
-        if (/not available|smart search is off/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
+        if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
         wrap.firstChild.textContent = `Search failed: ${err.message}`;
         return;
       }
@@ -1709,11 +1880,16 @@
         q.labels.length ? [' · ', ...q.labels.map((l) => el('span', { className: 'chip repo' }, l))] : null,
       ));
       const st = r.status;
-      if (st && q.topic) {
-        let note = '';
-        if (st.model === 'indexing') note = `Still reading sessions for meaning: ${Math.floor((100 * st.embedded) / Math.max(1, st.chunks))}% done. Until then, sessions not yet read match by their words.`;
-        else if (st.model === 'missing' || st.model === 'error') note = 'The search model is not available in this build: matching words (with synonyms) and times only.';
-        if (note) wrap.append(el('div', { className: 'results-note' }, note));
+      if (st) setSmartStatus(st);
+      if (st && q.topic && st.phase !== 'ready') {
+        const setupLink = el('button', { className: 'linkish', type: 'button', onclick: smartDialog }, st.phase === 'off' ? 'Set up smart search' : 'Details');
+        const note = {
+          off: ['Matching words (with synonyms) and times only. ', setupLink, ' to also match by meaning.'],
+          downloading: ['Smart search is being set up: matching words and times until it is ready. ', setupLink],
+          indexing: [`Reading sessions for meaning: ${smartPct(st.embedded, st.chunks)}% done. Sessions not read yet match by their words. `, setupLink],
+          error: ['Smart search could not be set up: matching words and times only. ', setupLink],
+        }[st.phase];
+        if (note) wrap.append(el('div', { className: 'results-note' }, ...note));
       }
       if (!n) {
         wrap.append(el('div', { className: 'results-note' }, 'Nothing matched. Try fewer details, another way of saying it, or Exact search.'));
@@ -1837,6 +2013,7 @@
         await loadSessions({ quiet: true });
         await refreshOpenSession();
         if (cloud) await loadCloud();
+        await loadSmartStatus();
         refresh.at = Date.now();
         refresh.state = 'ok';
         refresh.error = null;
@@ -1895,6 +2072,7 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { setMenu(false); $('menu-btn').focus(); } });
     $('menu-analytics').addEventListener('click', () => { setMenu(false); analyticsDialog(); });
     $('menu-about').addEventListener('click', () => { setMenu(false); aboutDialog(); });
+    $('menu-smart').addEventListener('click', () => { setMenu(false); smartDialog(); });
 
     // ---------- about ----------
     let buildInfo = null;
@@ -2066,6 +2244,16 @@
       refresh.at = Date.now();
       refresh.state = 'ok';
       renderRefresh();
+      // First launch: offer to set smart search up, once (the header chip
+      // and the menu offer it after that).
+      await loadSmartStatus();
+      if (smartStatus && smartStatus.phase === 'off' && !store.get('scry.smartSetupOffered')) {
+        setTimeout(() => {
+          if (dlg.open || !$('update-required').hidden) return;
+          store.set('scry.smartSetupOffered', '1');
+          smartDialog();
+        }, 1200);
+      }
     })();
   </script>
 </body>

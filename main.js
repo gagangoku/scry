@@ -99,9 +99,10 @@ app.whenReady().then(async () => {
   // the local server and left the window blank.
   index = new IndexClient({
     file: path.join(appDir, 'search-index.json'),
-    // Smart search's session index (embeddings and activity times), and the
-    // model it runs, shipped inside the app (models/, see scripts/fetch-model.js).
+    // Smart search's session index (embeddings and activity times), and its
+    // model: not shipped, downloaded here when the user sets smart search up.
     semanticFile: path.join(appDir, 'smart-index.json'),
+    modelDir: path.join(appDir, 'models', 'bge-small-en-v1.5'),
     dirs: [CONFIG.DATA_DIR, ...Object.values(CONFIG.LOCAL_PROJECTS)],
     fork: (script) => {
       const child = utilityProcess.fork(script, [], { serviceName: 'Scry Search Index' });

@@ -264,7 +264,6 @@ cross-site form cannot drive them.
 
 ```bash
 npm install
-npm run fetch-model   # smart search's model, once (about 34 MB)
 npm start
 ```
 
@@ -442,7 +441,7 @@ Runs entirely on the Mac, in the search index's process
 - **Matching the topic** ([`lib/semantic.js`](lib/semantic.js)): each
   session's prompts, the start of each answer and Claude Code's summaries are
   embedded with **bge-small-en-v1.5** (BAAI, 33M parameters, int8 ONNX, about
-  34 MB), shipped inside the app ([`lib/embedder.js`](lib/embedder.js): BERT
+  34 MB), downloaded at set-up (below) ([`lib/embedder.js`](lib/embedder.js): BERT
   WordPiece in JavaScript, onnxruntime-web's WebAssembly build, one binary
   for Apple Silicon and Intel). Similar meanings score high without shared
   words (*payments* finds a Stripe Checkout session, *the app crashed* an
@@ -455,17 +454,34 @@ Runs entirely on the Mac, in the search index's process
   Times are soft: a session just outside *last week*, or at 9pm for *late at
   night*, ranks lower but still shows, as does the right topic at another
   time.
+- **Set-up**: the app does not ship the model, to stay small. On first
+  launch it offers to set smart search up (once; later from the header chip
+  or **Menu → Smart search**): that downloads the model from Hugging Face
+  into `~/Library/Application Support/Scry/models/`
+  ([`lib/model-download.js`](lib/model-download.js): a pinned revision,
+  each file SHA-256 checked, retried, `MODEL.json` written last), then reads
+  every session in the background. Until then smart search matches words
+  (with synonyms) and times, and says so. The choice is recorded
+  (`models/smart-search.json`), so a download cut short by quitting resumes
+  at the next launch; **Cancel download** forgets it.
+- **Status**: a chip in the header while it is not ready: *Set up smart
+  search*, *Downloading model 43%*, *Indexing 62%*, or *needs attention* (a
+  failed download, with **Try again**); it goes away once ready. It opens the
+  Smart search dialog: the two steps (download, read your sessions) with
+  progress, which updates every second. The local API:
+  `GET /smart/status` → `{ phase: off | downloading | indexing | ready | error,
+  error, download: { received, total }, sessions, chunks, embedded }`,
+  `POST /smart/setup`, `POST /smart/cancel`.
 - **Index**: `smart-index.json` in the app's data folder (prompts and
   answer starts up to 700 characters, int8 vectors, active minutes),
-  incremental like the word index. On first launch it embeds every session
-  in the background, newest first, on at most half the cores (4 threads);
-  until a session is embedded it matches by words and times, and the results
-  say how far along it is. A change of model re-embeds.
-- **The model** is fetched at build time by `npm run fetch-model`
-  ([`scripts/fetch-model.js`](scripts/fetch-model.js): pinned Hugging Face
-  revision, SHA-256 checked) into `models/` (git-ignored). Without it (a
-  checkout that did not run it) smart search works on words and times only.
-  The app packages only the three onnxruntime-web files it loads.
+  incremental like the word index. Sessions are read for times and words at
+  once; embedding runs after set-up, newest first, on at most half the
+  cores (4 threads), and search uses what is done. A change of model
+  re-embeds.
+- **Development**: `npm run fetch-model` puts the model in `models/`
+  (git-ignored) for the tests; the app itself always uses its data folder,
+  so set-up can be tried from `npm start`. The app packages only the three
+  onnxruntime-web files it loads (about 15 MB) and never `models/`.
 
 Port, data directory, local projects, the server URL and the Google client
 are set in `CONFIG` at the top of `main.js`.

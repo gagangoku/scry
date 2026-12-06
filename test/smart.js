@@ -241,11 +241,58 @@ async function rankingTests() {
   return useModel;
 }
 
+// Smart search set-up, as the app runs it (index process, HTTP routes):
+// before set-up it searches words and times; with the model in the app's
+// data folder it is ready (or indexing) at start. The download itself needs
+// the network and is not run here.
+async function setupTests() {
+  const { createIngestServer } = require('../lib/core');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scry-setup-'));
+  const data = path.join(tmp, 'sessions');
+  loggerSession(path.join(data, 'work', 'stripe.jsonl'), [[at(12, 2, 15), 'Hook up Stripe Checkout for storage subscriptions', 'Done.']]);
+  const modelDir = path.join(tmp, 'app', 'models', 'bge-small-en-v1.5');
+  let client = new IndexClient({ file: path.join(tmp, 'w.json'), semanticFile: path.join(tmp, 's.json'), modelDir, dirs: [data] });
+  const server = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html'), index: client });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const status = () => fetch(`${base}/smart/status`).then((r) => r.json());
+  await client.update();
+  let st = await status();
+  assert.strictEqual(st.phase, 'off', JSON.stringify(st));
+  assert.strictEqual(st.download.total, 34245934);
+  // Words and times work before set-up.
+  const r = await fetch(`${base}/smart?q=${encodeURIComponent('stripe checkout')}`).then((x) => x.json());
+  assert.strictEqual(r.results[0].session, 'stripe');
+  assert.strictEqual(r.status.phase, 'off');
+  // Cancelling when nothing runs changes nothing.
+  st = await fetch(`${base}/smart/cancel`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then((x) => x.json());
+  assert.strictEqual(st.phase, 'off');
+  assert.ok(!fs.existsSync(path.join(path.dirname(modelDir), 'smart-search.json')), 'no set-up recorded');
+  client.stop();
+  server.close();
+
+  if (modelAvailable()) {
+    // Set up before: the model is in the data folder, so it is used at start.
+    fs.cpSync(DEFAULT_MODEL_DIR, modelDir, { recursive: true });
+    client = new IndexClient({ file: path.join(tmp, 'w.json'), semanticFile: path.join(tmp, 's.json'), modelDir, dirs: [data] });
+    await client.update();
+    for (let i = 0; i < 50 && (st = await client.smartStatus()).phase !== 'ready'; i++) await new Promise((res) => setTimeout(res, 200));
+    assert.strictEqual(st.phase, 'ready', JSON.stringify(st));
+    assert.strictEqual(st.embedded, st.chunks);
+    client.stop();
+  }
+  // Without a smart index the status route answers 503.
+  const plain = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html') });
+  assert.strictEqual((await fetch(`http://127.0.0.1:${plain.address().port}/smart/status`)).status, 503);
+  plain.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 (async () => {
   parserTests();
   tokenizerTests();
   extractTests();
   const withModel = await rankingTests();
+  await setupTests();
   console.log(`smart search tests passed${withModel ? ' (with the model)' : ' (no model: words and times only; npm run fetch-model for all)'}`);
   process.exit(0);
 })().catch((err) => {

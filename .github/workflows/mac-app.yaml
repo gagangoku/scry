@@ -75,8 +75,9 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building Scry $VERSION (published: ${CURRENT:-none})"
 
-      # Smart search's model (about 34 MB), pinned and checksummed; packaged
-      # into the app from models/, so users' Macs download nothing.
+      # Smart search's model (about 34 MB), for the tests only: the app does
+      # not ship it (package.json excludes models/); users download it from
+      # the app when they set smart search up.
       - run: npm run fetch-model
 
       - run: npm test
