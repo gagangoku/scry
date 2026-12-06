@@ -15,7 +15,7 @@ const { spawn, execFileSync } = require('child_process');
 const { Cloud } = require('../lib/cloud');
 const { GoogleOAuth } = require('../lib/google-oauth');
 const { SearchIndex } = require('../lib/index');
-const { createIngestServer } = require('../lib/core');
+const { createLocalServer } = require('../lib/core');
 const e2e = require('../lib/e2e');
 
 const ROOT = path.join(__dirname, '..');
@@ -244,7 +244,7 @@ async function until(fn, what, ms = 10000) {
 
   // Search runs locally, through the index
   await index.update();
-  const ui = await createIngestServer({ dataDir, port: 0, uiFile: path.join(ROOT, 'public', 'app.html'), index, cloud });
+  const ui = await createLocalServer({ dataDir, port: 0, uiFile: path.join(ROOT, 'public', 'app.html'), index, cloud });
   const uiUrl = `http://127.0.0.1:${ui.address().port}`;
   let hits = await (await fetch(`${uiUrl}/search?q=PELICAN`)).json();
   assert.deepStrictEqual(hits.map((h) => [h.project, h.session, h.line]), [['work', 'sess-1', 3]]);

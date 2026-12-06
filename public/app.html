@@ -527,13 +527,12 @@
       if (!res.ok) return { error: data.error || `HTTP ${res.status}` };
       return data;
     };
-    // createProject / rotateToken answer { name, token, createdAt } or { error }.
-    // In the desktop app, projects and tokens live on the scry server
-    // (https://usescry.com): Claude sessions in the cloud cannot reach this
-    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
-    // Elsewhere (a self-hosted node server) they are local ingest projects.
-    async function viaCloud(cloudPath, localPath, body) {
-      if (!cloud) return postJson(localPath, body);
+    // createProject and rotateToken return { name, token, createdAt } or
+    // { error }. Projects and tokens are on the scry server, because Claude
+    // sessions in the cloud cannot get to 127.0.0.1 on this computer. If the
+    // user is signed out, the app asks the user to sign in first.
+    async function viaCloud(cloudPath, body) {
+      if (!cloud) return { error: 'Scry is still starting. Try again.' };
       if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
       if (!cloud.signedIn) await signIn();
       if (cloudOn()) return postJson(cloudPath, body);
@@ -541,9 +540,9 @@
     }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
-      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
-      deleteProject: (name) => viaCloud('cloud/delete-project', 'projects/delete', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', { name }),
+      deleteProject: (name) => viaCloud('cloud/delete-project', { name }),
       archive: (project, id, archived) => postJson('sessions/archive', { project, id, archived }),
       sessions: (project, archived = false) => getJson('sessions?' + projParam(project) + (archived ? '&archived=1' : '')),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
@@ -680,7 +679,8 @@
     let projectsInfo = [];
     async function loadProjects(select) {
       try { projectsInfo = await scry.projects(); } catch (_) { /* keep previous */ }
-      // Server projects: listed (with their tokens) even before any session synced.
+      // Add the projects on the server, with their token details. A project
+      // shows before any of its sessions sync.
       if (cloudOn()) {
         try {
           const remote = await postJson('cloud/projects', {});
@@ -797,8 +797,8 @@
 
     // ---------- project dialog ----------
     const dlg = $('dlg');
-    const localIngestUrl = new URL('ingest', location.href).href;
-    const ingestUrlFor = () => (cloudOn() ? `${cloud.serverUrl}/ingest` : localIngestUrl);
+    // Tokens come only from the scry server, so cloud is set here.
+    const ingestUrlFor = () => `${cloud.serverUrl}/ingest`;
 
     function copyButton(text, label = 'Copy') {
       const b = el('button', {
@@ -1864,7 +1864,7 @@
         r = await scry.smart(query, selectedProject());
       } catch (err) {
         if (seq !== searchSeq) return;
-        // No smart index (an old app process, or it failed): exact search.
+        // Smart search is not available (503). Use exact search.
         if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
         wrap.firstChild.textContent = `Search failed: ${err.message}`;
         return;

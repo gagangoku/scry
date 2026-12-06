@@ -4,116 +4,38 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const {
-  createIngestServer, searchJsonl, listProjects, listSessions, readSession,
-  createProject, rotateProjectToken, projectForToken, projectInfo, deleteProject, setArchived,
+  createLocalServer, searchJsonl, listProjects, listSessions, readSession,
+  projectInfo, deleteProject, setArchived,
 } = require('../lib/core');
 
-function post(port, body, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: '127.0.0.1', port, path: '/ingest', method: 'POST', headers },
-      (res) => {
-        let data = '';
-        res.on('data', (c) => (data += c));
-        res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(data) }));
-      }
-    );
-    req.on('error', reject);
-    req.end(body);
-  });
+// Adds JSONL lines to a session file, as sync does.
+function append(dataDir, project, id, text) {
+  const dir = path.join(dataDir, project);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, id + '.jsonl'), text);
 }
 
 (async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'session-logger-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scry-smoke-'));
   const dataDir = path.join(tmp, 'sessions');
   const claudeDir = path.join(tmp, 'claude-projects', 'proj-a');
   fs.mkdirSync(claudeDir, { recursive: true });
   fs.writeFileSync(path.join(claudeDir, 'old.jsonl'), '{"msg":"hello from claude projects"}\n');
 
-  const server = await createIngestServer({ dataDir, port: 0 });
-  const port = server.address().port;
-
-  // No token, or an unknown one: 401, nothing written
-  let res = await post(port, '{"msg":"x"}\n', { 'x-session-id': 's0', 'x-project': 'work' });
-  assert.strictEqual(res.status, 401);
-  res = await post(port, '{"msg":"x"}\n', { 'x-session-id': 's0', 'x-project': 'work', authorization: 'Bearer nope' });
-  assert.strictEqual(res.status, 401);
-  assert.deepStrictEqual(fs.readdirSync(dataDir), []);
-
-  // Projects and their tokens
-  const work = createProject(dataDir, 'work');
-  const personal = createProject(dataDir, 'personal');
-  assert.match(work.token, /^scry_/);
-  assert.notStrictEqual(work.token, personal.token);
-  assert.throws(() => createProject(dataDir, 'work'), (e) => e.status === 409);
-  assert.throws(() => createProject(dataDir, '../x'), (e) => e.status === 400);
-  assert.throws(() => createProject(dataDir, '.scry'), (e) => e.status === 400);
-  assert.throws(() => rotateProjectToken(dataDir, 'ghost'), (e) => e.status === 404);
-  assert.strictEqual(projectForToken(dataDir, work.token), 'work');
-  // Tokens are stored hashed, never in the clear
-  assert.ok(!fs.readFileSync(path.join(dataDir, '.scry', 'projects.json'), 'utf8').includes(work.token));
-  const W = { authorization: `Bearer ${work.token}` };
-  const P = { authorization: `Bearer ${personal.token}` };
-
-  // No project anywhere: rejected, nothing written
-  res = await post(port, '{"msg":"orphan"}\n', { 'x-session-id': 's0', ...W });
-  assert.strictEqual(res.status, 400);
-  assert.match(res.error, /project/);
-  // One line without a project rejects the whole request
-  res = await post(port, '{"project":"work","msg":"ok"}\n{"msg":"orphan"}\n', { 'x-session-id': 's0', ...W });
-  assert.strictEqual(res.status, 400);
-  // A token only writes to its own project
-  res = await post(port, '{"msg":"x"}\n', { 'x-session-id': 's0', 'x-project': 'personal', ...W });
-  assert.strictEqual(res.status, 403);
-  assert.deepStrictEqual(fs.readdirSync(path.join(dataDir, 'work')), []);
-  assert.deepStrictEqual(fs.readdirSync(path.join(dataDir, 'personal')), []);
-
-  // Session id and project from headers
-  res = await post(port, '{"ts":"2026-01-02T03:04:05Z","kind":"prompt","prompt":"alpha one"}\n{"kind":"response","response":"alpha two"}\n',
-    { 'x-session-id': 's1', 'x-project': 'work', ...W });
-  assert.strictEqual(res.appended, 2);
-
-  // Session id and project from the line itself
-  res = await post(port, '{"sessionId":"s2","project":"personal","msg":"beta"}\n', P);
-  assert.strictEqual(res.appended, 1);
-
-  // Appending again to the same session
-  res = await post(port, '{"msg":"alpha three"}\n', { 'x-session-id': 's1', 'x-project': 'work', ...W });
-  assert.strictEqual(res.appended, 1);
-
-  // Traversal in the project header cannot escape the token's project
-  res = await post(port, '{"msg":"gamma"}\n', { 'x-session-id': 's1', 'x-project': '../personal', ...P });
-  assert.strictEqual(res.status, 403);
-
-  // Rotating a token retires the old one
-  const work2 = rotateProjectToken(dataDir, 'work');
-  res = await post(port, '{"msg":"x"}\n', { 'x-session-id': 's1', 'x-project': 'work', ...W });
-  assert.strictEqual(res.status, 401);
-  W.authorization = `Bearer ${work2.token}`;
-
-  const s1 = fs.readFileSync(path.join(dataDir, 'work', 's1.jsonl'), 'utf8');
-  assert.strictEqual(s1.trim().split('\n').length, 3);
-  assert.ok(fs.existsSync(path.join(dataDir, 'personal', 's2.jsonl')));
-  assert.ok(!fs.existsSync(path.join(dataDir, '__personal')));
-
-  // A legacy file with no project, from before projects existed
+  append(dataDir, 'work', 's1', '{"ts":"2026-01-02T03:04:05Z","kind":"prompt","prompt":"alpha one"}\n{"kind":"response","response":"alpha two"}\n');
+  append(dataDir, 'personal', 's2', '{"sessionId":"s2","project":"personal","msg":"beta"}\n');
+  append(dataDir, 'work', 's1', '{"msg":"alpha three"}\n');
+  // An old file with no project
   fs.writeFileSync(path.join(dataDir, 'legacy.jsonl'), '{"msg":"old alpha"}\n');
 
   // Projects and sessions
   assert.deepStrictEqual(listProjects(dataDir), ['personal', 'work', '']);
-  // A folder from before tokens existed shows up without a token until one is issued
-  fs.mkdirSync(path.join(dataDir, 'old'));
-  // Filesystem folders that are not valid project names are not projects
+  // Folders that do not have a valid project name are not projects
   fs.mkdirSync(path.join(dataDir, 'lost+found'));
-  assert.deepStrictEqual(projectInfo(dataDir).map((p) => [p.name, p.hasToken]),
-    [['old', false], ['personal', true], ['work', true], ['', false]]);
-  const old = rotateProjectToken(dataDir, 'old');
-  assert.strictEqual(projectForToken(dataDir, old.token), 'old');
-  fs.rmSync(path.join(dataDir, 'old'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, '.scry'));
+  assert.deepStrictEqual(projectInfo(dataDir).map((p) => [p.name, p.local]),
+    [['personal', false], ['work', false], ['', false]]);
   fs.rmSync(path.join(dataDir, 'lost+found'), { recursive: true });
-  const reg = JSON.parse(fs.readFileSync(path.join(dataDir, '.scry', 'projects.json'), 'utf8'));
-  delete reg.projects.old;
-  fs.writeFileSync(path.join(dataDir, '.scry', 'projects.json'), JSON.stringify(reg));
   let list = listSessions({ dataDir });
   assert.strictEqual(list.length, 3);
   list = listSessions({ dataDir, project: 'work' });
@@ -169,7 +91,7 @@ function post(port, body, headers = {}) {
   const rs = await readSession({ dataDir: webDir, project: 'loc', id: 's1', localProjects: { loc: repoLocal } });
   assert.strictEqual(rs.repos[0].name, 'acme/tool');
 
-  // Search across both the ingest dir and the claude projects dir
+  // Search the data dir and the Claude projects dir
   let hits = await searchJsonl({ dirs: [dataDir, path.join(tmp, 'claude-projects')], query: 'alpha', dataDir });
   assert.strictEqual(hits.length, 4);
   const workHit = hits.find((h) => h.project === 'work');
@@ -206,46 +128,15 @@ function post(port, body, headers = {}) {
   const localHit = hits.find((h) => h.session === 'abc');
   assert.strictEqual(localHit.project, 'claude-code-local');
   assert.strictEqual(hits.find((h) => h !== localHit).session, undefined);
-  assert.throws(() => createProject(dataDir, 'claude-code-local', localProjects), (e) => e.status === 409);
-  assert.throws(() => rotateProjectToken(dataDir, 'claude-code-local', localProjects), (e) => e.status === 400);
-
-  // GET /plugin answers a tar.gz of pluginDir
-  const pluginDir = path.join(tmp, 'fake-plugin');
-  fs.mkdirSync(pluginDir, { recursive: true });
-  fs.writeFileSync(path.join(pluginDir, 'marker.txt'), 'plugin payload\n');
-  const pluginServer = await createIngestServer({ dataDir, port: 0, pluginDir });
-  const pluginPort = pluginServer.address().port;
-  const tgz = await new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: pluginPort, path: '/plugin' }, (res) => {
-      assert.strictEqual(res.statusCode, 200);
-      assert.strictEqual(res.headers['content-type'], 'application/gzip');
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-    }).on('error', reject);
-  });
-  const extractDir = path.join(tmp, 'extracted');
-  fs.mkdirSync(extractDir, { recursive: true });
-  fs.writeFileSync(path.join(tmp, 'plugin.tgz'), tgz);
-  const { execFileSync } = require('child_process');
-  execFileSync('tar', ['-xzf', path.join(tmp, 'plugin.tgz'), '-C', extractDir]);
-  assert.strictEqual(
-    fs.readFileSync(path.join(extractDir, 'fake-plugin', 'marker.txt'), 'utf8'),
-    'plugin payload\n'
-  );
-  pluginServer.close();
-
 
   // Web UI, /search and /healthz (the Mac app's local server: no login)
   const uiFile = path.join(tmp, 'ui.html');
   fs.writeFileSync(uiFile, '<p>scry ui</p>');
-  const landingFile = path.join(tmp, 'landing.html');
-  fs.writeFileSync(landingFile, '<p>scry landing</p>');
   const publicDir = path.join(tmp, 'public');
   fs.mkdirSync(publicDir);
   fs.writeFileSync(path.join(publicDir, 'favicon.svg'), '<svg/>');
-  const uiServer = await createIngestServer({
-    dataDir, port: 0, uiFile, landingFile, publicDir, searchDirs: [dataDir], localProjects,
+  const uiServer = await createLocalServer({
+    dataDir, port: 0, uiFile, publicDir, searchDirs: [dataDir], localProjects,
     buildInfo: { version: '9.9.9', build: '42' },
   });
   const uiPort = uiServer.address().port;
@@ -267,10 +158,11 @@ function post(port, body, headers = {}) {
   const bi = loadBuildInfo();
   assert.strictEqual(bi.version, require('../package.json').version);
   assert.strictEqual(bi.build, fs.existsSync(path.join(__dirname, '..', 'build-info.json')) ? bi.build : 'dev');
-  // The landing page, favicons and the sessions viewer
+  // / sends you to the app
   let r = await get('/');
-  assert.strictEqual(r.status, 200);
-  assert.strictEqual(r.data, '<p>scry landing</p>');
+  assert.strictEqual(r.status, 302);
+  assert.strictEqual(r.headers.location, '/app');
+  // Favicons and the sessions viewer
   r = await get('/favicon.svg');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.headers['content-type'], 'image/svg+xml');
@@ -297,7 +189,7 @@ function post(port, body, headers = {}) {
   assert.strictEqual(JSON.parse(r.data).filter((h) => h.session === 'abc').length, 1);
   r = await get('/search?q=delta');
   assert.strictEqual(JSON.parse(r.data).length, 2);
-  // Creating a project and rotating its token over HTTP
+  assert.strictEqual((await get('/ingest')).status, 404);
   const send = (p, body, headers = {}) => new Promise((resolve, reject) => {
     const q = http.request({ host: '127.0.0.1', port: uiPort, path: p, method: 'POST', headers }, (rr) => {
       let data = '';
@@ -308,18 +200,8 @@ function post(port, body, headers = {}) {
     q.end(body);
   });
   const json = { 'content-type': 'application/json' };
-  assert.strictEqual((await send('/projects', 'name=team', { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
-  r = await send('/projects', '{"name":"team"}', json);
-  assert.strictEqual(r.status, 201);
-  const team = JSON.parse(r.data);
-  assert.strictEqual(team.name, 'team');
-  assert.strictEqual(projectForToken(dataDir, team.token), 'team');
-  assert.strictEqual((await send('/projects', '{"name":"team"}', json)).status, 409);
-  r = await send('/projects/token', '{"name":"team"}', json);
-  assert.strictEqual(r.status, 200);
-  assert.strictEqual(projectForToken(dataDir, team.token), null);
-  assert.strictEqual(projectForToken(dataDir, JSON.parse(r.data).token), 'team');
-  assert.strictEqual((await send('/projects/token', '{"name":"ghost"}', json)).status, 404);
+  assert.strictEqual((await send('/sessions/archive', 'project=work&id=s1', { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
+  assert.strictEqual((await send('/projects', '{"name":"team"}', json)).status, 404);
   r = await get('/sessions');
   assert.strictEqual(JSON.parse(r.data).length, 4);
   r = await get('/sessions?project=personal');
@@ -354,36 +236,22 @@ function post(port, body, headers = {}) {
   assert.deepStrictEqual(JSON.parse((await get('/sessions?archived=1')).data), []);
   assert.ok(JSON.parse((await get('/search?q=alpha')).data).some((h) => h.session === 's1'));
 
-  // Deleting a project: its files, token and archive marks go
-  const doomed = createProject(dataDir, 'doomed');
-  fs.writeFileSync(path.join(dataDir, 'doomed', 'd1.jsonl'), '{"msg":"doomed words"}\n');
+  // Deleting a project removes its files and archive marks
+  append(dataDir, 'doomed', 'd1', '{"msg":"doomed words"}\n');
   setArchived({ dataDir, project: 'doomed', id: 'd1' });
   fs.mkdirSync(path.join(dataDir, '.undecryptable', 'doomed'), { recursive: true });
   fs.writeFileSync(path.join(dataDir, '.undecryptable', 'doomed', 'd1.jsonl'), '{}\n');
-  assert.strictEqual((await send('/projects/delete', '{"name":"ghost"}', json)).status, 404);
-  assert.strictEqual((await send('/projects/delete', '{"name":"../work"}', json)).status, 400);
-  r = await send('/projects/delete', '{"name":"doomed"}', json);
-  assert.strictEqual(r.status, 200);
+  assert.throws(() => deleteProject(dataDir, 'ghost'), (e) => e.status === 404);
+  assert.throws(() => deleteProject(dataDir, '../work'), (e) => e.status === 400);
+  assert.deepStrictEqual(deleteProject(dataDir, 'doomed'), { name: 'doomed', deleted: true });
   assert.ok(!fs.existsSync(path.join(dataDir, 'doomed')));
   assert.ok(!fs.existsSync(path.join(dataDir, '.undecryptable', 'doomed')));
-  assert.strictEqual(projectForToken(dataDir, doomed.token), null);
   assert.ok(!projectInfo(dataDir).some((p) => p.name === 'doomed'));
   assert.deepStrictEqual(JSON.parse((await get('/sessions?archived=1')).data), []);
   assert.strictEqual(JSON.parse((await get('/search?q=doomed%20words')).data).length, 0);
   assert.throws(() => deleteProject(dataDir, 'claude-code-local', { 'claude-code-local': tmp }), (e) => e.status === 400);
   uiServer.close();
 
-  // Without a landing page, / sends you to the app
-  const appOnly = await createIngestServer({ dataDir, port: 0, uiFile });
-  const appRes = await new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: appOnly.address().port, path: '/' }, resolve).on('error', reject);
-  });
-  assert.strictEqual(appRes.statusCode, 302);
-  assert.strictEqual(appRes.headers.location, '/app');
-  appRes.resume();
-  appOnly.close();
-
-  server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('smoke test passed');
 })().catch((err) => {

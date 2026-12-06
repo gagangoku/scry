@@ -2,10 +2,7 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -120,9 +117,8 @@ func parseTimePtr(s sql.NullString) *time.Time {
 	return &t
 }
 
-// LoadStore opens <dataDir>/scry.db, creating it, and reads every user,
-// project and live session into memory. A state.json from before SQLite is
-// imported once and renamed to state.json.imported.
+// LoadStore opens <dataDir>/scry.db (and creates it if necessary). It reads
+// all users, projects and live sign-in sessions into memory.
 func LoadStore(dataDir string) (*Store, error) {
 	db, err := openDB(filepath.Join(dataDir, "scry.db"))
 	if err != nil {
@@ -133,10 +129,6 @@ func LoadStore(dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("creating the schema: %w", err)
 	}
 	s := &Store{db: db, dirtyUsers: map[string]bool{}, pendingSessions: map[sessKey]*sessDelta{}, pendingDays: map[dayKey]*dayDelta{}}
-	if err := s.importStateJSON(filepath.Join(dataDir, "state.json")); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err := s.loadAll(); err != nil {
 		db.Close()
 		return nil, err
@@ -341,55 +333,6 @@ func (s *Store) Close() error {
 		err = cerr
 	}
 	return err
-}
-
-// importStateJSON moves a state.json (the server's storage before SQLite)
-// into the database, once, when the database has no users yet.
-func (s *Store) importStateJSON(path string) error {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		log.Printf("scry: %s exists but the database already has users; not importing it", path)
-		return nil
-	}
-	var st State
-	if err := json.Unmarshal(b, &st); err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
-	}
-	err = s.inTx(func(tx *sql.Tx) error {
-		for _, u := range st.Users {
-			if err := upsertUser(tx, u); err != nil {
-				return err
-			}
-			if err := replaceProjects(tx, u); err != nil {
-				return err
-			}
-		}
-		for h, sess := range st.Sessions {
-			if st.Users[sess.UserID] == nil || sess.ExpiresAt.Before(time.Now()) {
-				continue
-			}
-			if _, err := tx.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at, device) VALUES (?,?,?,?)`,
-				h, sess.UserID, fmtTime(sess.ExpiresAt), sess.Device); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("importing %s: %w", path, err)
-	}
-	log.Printf("scry: imported %d users from %s into scry.db", len(st.Users), path)
-	return os.Rename(path, path+".imported")
 }
 
 // BackupDB writes a consistent copy of the database at src to dst (which

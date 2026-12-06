@@ -12,12 +12,10 @@ import (
 	"time"
 )
 
-// State is everything the server keeps besides the spooled session data:
-// users (with their projects and subscription) and sign-in sessions, held
-// in memory and persisted to SQLite (db.go). Tokens (project ingest tokens,
-// browser cookies, device tokens) are stored only as SHA-256 hashes. The
-// JSON tags are the API's /me shape and the format of the pre-SQLite
-// state.json, which is imported once.
+// State is all the data of the server, except the spooled session lines:
+// users (with their projects and subscription) and sign-in sessions. It is
+// kept in memory and saved to SQLite (db.go). Tokens (project ingest tokens,
+// browser cookies, device tokens) are stored only as SHA-256 hashes.
 type State struct {
 	Users    map[string]*User    `json:"users"`
 	Sessions map[string]*Session `json:"sessions"`
