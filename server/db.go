@@ -141,6 +141,10 @@ func LoadStore(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := s.loadKeys(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("loading encryption keys: %w", err)
+	}
 	return s, nil
 }
 

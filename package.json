@@ -1,12 +1,12 @@
 {
   "name": "scry",
   "productName": "Scry",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Scry for macOS: syncs Claude Code sessions from the scry server, indexes and searches them locally, and backs them up to Google Drive",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/smoke.js && node test/index.js && node test/smart.js && node test/cloud.js",
+    "test": "node test/e2e.js && node test/smoke.js && node test/index.js && node test/smart.js && node test/cloud.js",
     "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
     "fetch-model": "node scripts/fetch-model.js"
   },
