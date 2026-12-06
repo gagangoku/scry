@@ -27,7 +27,7 @@ function appCopy(tmp, version) {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
   for (const f of pkg.build.files) {
     const name = f.replace(/\/\*\*$/, '');
-    if (name === 'package.json' || !fs.existsSync(path.join(ROOT, name))) continue;
+    if (name === 'package.json' || name.startsWith('!') || !fs.existsSync(path.join(ROOT, name))) continue;
     fs.cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true });
   }
   return dir;
@@ -59,7 +59,7 @@ async function until(fn, what, ms = 5000) {
   const key = pem();
   const other = pem();
   const ELECTRON = '33.2.0';
-  const shell = { version: '1.1.0', electron: '33.4.1', dependencies: {} };
+  const shell = { version: '1.1.0', electron: '33.4.1', dependencies: require('../package.json').dependencies || {} };
 
   // ---------- make and verify ----------
   const v2 = makeAt('1.2.0');
@@ -137,6 +137,16 @@ async function until(fn, what, ms = 5000) {
   assert.strictEqual(fs.readFileSync(path.join(dir, 'lib', 'bundle.js'), 'utf8'), fs.readFileSync(path.join(ROOT, 'lib', 'bundle.js'), 'utf8'));
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version, '1.2.0');
   assert.ok(fs.statSync(path.join(dir, 'claude-chat-logger', 'setup.sh')).mode & 0o100, 'setup.sh stays executable');
+  // The bundle resolves npm dependencies through the shell's node_modules,
+  // relinked when the app moves.
+  const nm1 = path.join(tmp, 'app1', 'node_modules');
+  const nm2 = path.join(tmp, 'app2', 'node_modules');
+  for (const d of [nm1, nm2]) fs.mkdirSync(d, { recursive: true });
+  b.linkNodeModules(dir, nm1);
+  b.linkNodeModules(dir, nm1);
+  assert.strictEqual(fs.readlinkSync(path.join(dir, 'node_modules')), nm1);
+  b.linkNodeModules(dir, nm2);
+  assert.strictEqual(fs.readlinkSync(path.join(dir, 'node_modules')), nm2);
   // Installing again is a no-op.
   assert.strictEqual(await b.installBundle({ ...cfg, manifest: { ...v2.manifest, url: `${base}/v2.tgz` } }), dir);
 

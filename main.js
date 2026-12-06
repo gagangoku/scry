@@ -48,6 +48,18 @@ global.scryShell = {
   },
 };
 
+// A bundle lives outside Scry.app, so Node would not find the app's npm
+// dependencies from there: link <bundle>/node_modules to the app's, every
+// launch (the app may have moved). Every process resolves through it,
+// utility processes (the search index) included, which ignore NODE_PATH.
+if (pick) {
+  try {
+    bundles.linkNodeModules(pick.dir, path.join(__dirname, 'node_modules'));
+  } catch (err) {
+    log(`could not link node_modules into code bundle ${pick.version}: ${err.message}`);
+  }
+}
+
 if (pick) {
   log(`running code bundle ${pick.version} (app ${shell.version}) from ${pick.dir}`);
   try {

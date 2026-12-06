@@ -210,6 +210,10 @@ Cloud Storage (`deploy/backup-gcs.yaml`); the header of
 - `GET /` landing page, `GET /app` account page (sign-in, storage and buying
   it, projects and tokens, sync status, admin users), `GET /plugin`,
   `GET /healthz`, `GET /version`, favicons: public.
+- `GET /blog` lists the posts, `GET /blog/<slug>` renders
+  `public/blog/<slug>.md` (front matter `title`, `description`, `date`) into
+  `public/blog/layout.html`, and `GET /blog/img/<name>` serves its images
+  from `public/blog/img/`. To add a post, add a markdown file: no code changes.
 - `GET /auth/config`; `POST /auth/google {credential, device?}`: verifies a
   Google ID token (RS256 against Google's keys, audience, issuer, expiry,
   verified email). A browser gets a 30-day `HttpOnly` `SameSite=Lax` cookie;
@@ -266,6 +270,12 @@ cross-site form cannot drive them.
 npm install
 npm start
 ```
+
+A checkout run this way reports its version to the scry server as `dev`
+(there is no `build-info.json`), so the server's minimum app version does
+not block it and no update is offered: its code is what is checked out,
+not an old release. Set `SCRY_APP_VERSION=1.0.0` (any version) to report
+that version instead, e.g. to try the update screens.
 
 The window is a browser on the app's own local server
 (`http://127.0.0.1:9999/app`, localhost only), which serves the sessions
@@ -410,11 +420,80 @@ electron-builder's `CSC_LINK`/`APPLE_ID` secrets in the workflow, in place of
   on this Mac. Sessions in an older Drive backup come back if you restore it.
   Projects only on this Mac (from before the server) are deleted locally;
   `claude-code-local` cannot be deleted.
-- **Search** (`/` to focus): case-insensitive substring match; archived
-  sessions are left out. With **All
-  projects** it covers every synced session and `~/.claude/projects/`; with
-  one project, only that project. A local word index (below) narrows which
-  files are read. Clicking a hit opens the session scrolled to that line.
+- **Search** (`/` to focus) has two modes, switched in the search box and
+  remembered. Both cover every synced session and `~/.claude/projects/` with
+  **All projects**, or only the chosen project; archived sessions are left
+  out.
+  - **Smart** (the default): describe the session in your own words, e.g.
+    *"i was working on the login feature sometime last week, it was late at
+    night"*. Results are sessions, best match first, each with when it was
+    active and the passage that matched; clicking opens the session at it.
+    The header shows what was understood (the topic, and times as chips).
+    See **Smart search** below.
+  - **Exact**: case-insensitive substring match over lines. A local word
+    index (below) narrows which files are read. Clicking a hit opens the
+    session scrolled to that line.
+
+### Smart search
+
+Runs entirely on the Mac, in the search index's process
+([`lib/index-process.js`](lib/index-process.js)); nothing leaves the machine.
+
+- **Understanding the query** ([`lib/nlq.js`](lib/nlq.js), rules, no model):
+  dates (*today, yesterday, last night, 3 days ago, a couple of weeks ago,
+  last/this week, the week before last, early last month, in march, dec 3,
+  on tuesday, last weekend, recently, the other day, 2026-11-30*), times of
+  day on the local clock (*late at night, around midnight, in the small
+  hours, early morning, morning, around noon, afternoon, after work,
+  evening, at night, around 3pm*), *on a weekend / weekday*, and filler (*i
+  was working on, find the session where, sometime, i think*). What is
+  left is the topic.
+- **Matching the topic** ([`lib/semantic.js`](lib/semantic.js)): each
+  session's prompts, the start of each answer and Claude Code's summaries are
+  embedded with **bge-small-en-v1.5** (BAAI, 33M parameters, int8 ONNX, about
+  34 MB), downloaded at set-up (below) ([`lib/embedder.js`](lib/embedder.js): BERT
+  WordPiece in JavaScript, onnxruntime-web's WebAssembly build, one binary
+  for Apple Silicon and Intel). Similar meanings score high without shared
+  words (*payments* finds a Stripe Checkout session, *the app crashed* an
+  unhandled exception). That is blended with a word match from the word
+  index that counts synonyms from a list of coding vocabulary
+  ([`lib/synonyms.js`](lib/synonyms.js): *auth/login/OAuth/sign-in*,
+  *bug/error/regression*, *deploy/release/ship*, ...), weighted by how rare
+  the word is. Subagent transcripts count for their session.
+- **Matching the times**: a session fits by the minutes it was active.
+  Times are soft: a session just outside *last week*, or at 9pm for *late at
+  night*, ranks lower but still shows, as does the right topic at another
+  time.
+- **Set-up**: the app does not ship the model, to stay small. On first
+  launch it offers to set smart search up (once; later from the header chip
+  or **Menu → Smart search**): that downloads the model from Hugging Face
+  into `~/Library/Application Support/Scry/models/` with Electron's
+  `net.fetch` (Chromium's network stack, so the Mac's proxy settings, PAC
+  files and certificate store apply)
+  ([`lib/model-download.js`](lib/model-download.js): a pinned revision,
+  each file SHA-256 checked, retried, `MODEL.json` written last), then reads
+  every session in the background. Until then smart search matches words
+  (with synonyms) and times, and says so. The choice is recorded
+  (`models/smart-search.json`), so a download cut short by quitting resumes
+  at the next launch; **Cancel download** forgets it.
+- **Status**: a chip in the header while it is not ready: *Set up smart
+  search*, *Downloading model 43%*, *Indexing 62%*, or *needs attention* (a
+  failed download, with **Try again**); it goes away once ready. It opens the
+  Smart search dialog: the two steps (download, read your sessions) with
+  progress, which updates every second. The local API:
+  `GET /smart/status` → `{ phase: off | downloading | indexing | ready | error,
+  error, download: { received, total }, sessions, chunks, embedded }`,
+  `POST /smart/setup`, `POST /smart/cancel`.
+- **Index**: `smart-index.json` in the app's data folder (prompts and
+  answer starts up to 700 characters, int8 vectors, active minutes),
+  incremental like the word index. Sessions are read for times and words at
+  once; embedding runs after set-up, newest first, on at most half the
+  cores (4 threads), and search uses what is done. A change of model
+  re-embeds.
+- **Development**: `npm run fetch-model` puts the model in `models/`
+  (git-ignored) for the tests; the app itself always uses its data folder,
+  so set-up can be tried from `npm start`. The app packages only the three
+  onnxruntime-web files it loads (about 15 MB) and never `models/`.
 
 Port, data directory, local projects, the server URL and the Google client
 are set in `CONFIG` at the top of `main.js`.
@@ -500,7 +579,8 @@ that in place without a reinstall (and without an Apple Developer ID):
   shell's code. About Scry shows *Installed app* and the code update running
   on it.
 - A bundle is compatible when it has the same Electron major version and the
-  same `package.json` `dependencies` as the shell. Anything else needs the
+  same `package.json` `dependencies` as the shell. It carries no `node_modules`: the
+  loader links `<bundle>/node_modules` to the shell's at each launch. Anything else needs the
   DMG, which the app then offers as before: an Electron upgrade, a new npm
   dependency or native module, or a change to `main.js`, `Info.plist` or the
   icon.
@@ -577,7 +657,8 @@ locally (one-time setup, step 1).
 
    (`cd server && go run .` works too: it finds `../public` and
    `../claude-chat-logger`.) Add `SCRY_MAC_MIN_VERSION=` /
-   `SCRY_MAC_LATEST_VERSION=` to try the update screens without LaunchDarkly.
+   `SCRY_MAC_LATEST_VERSION=` to try the update screens without LaunchDarkly
+(with `SCRY_APP_VERSION` set on the app: a checkout reports `dev`).
    Open `http://localhost:8080/app` and sign in; projects and tokens are
    created in the app (step 3).
 

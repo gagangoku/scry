@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProc
 const path = require('path');
 const os = require('os');
 const { createIngestServer } = require('./lib/core');
-const { loadBuildInfo } = require('./lib/build-info');
+const { loadBuildInfo, reportedVersion } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
 const { Cloud } = require('./lib/cloud');
@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
     version: `build ${BUILD_INFO.build} · ${short} · ${BUILD_INFO.arch}`,
     credits: BUILD_INFO.builtAt ? `Built ${BUILD_INFO.builtAt}` : 'Development build',
   });
-  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}${BUILD_INFO.bundle ? `, code bundle on app ${BUILD_INFO.shellVersion}` : ''}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}`);
+  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}${BUILD_INFO.bundle ? `, code bundle on app ${BUILD_INFO.shellVersion}` : ''}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}, reporting version ${reportedVersion(BUILD_INFO)}`);
   if (!CONFIG.GOOGLE_CLIENT_ID) console.error('scry: this build has no Google client ID: sign-in, sync and backups are off');
   const appDir = app.getPath('userData');
   console.log(`scry: sessions in ${CONFIG.DATA_DIR}, app state (sync.json, account.json) in ${appDir}`);
@@ -108,6 +108,10 @@ app.whenReady().then(async () => {
   // the local server and left the window blank.
   index = new IndexClient({
     file: path.join(appDir, 'search-index.json'),
+    // Smart search's session index (embeddings and activity times), and its
+    // model: not shipped, downloaded here when the user sets smart search up.
+    semanticFile: path.join(appDir, 'smart-index.json'),
+    modelDir: path.join(appDir, 'models', 'bge-small-en-v1.5'),
     dirs: [CONFIG.DATA_DIR, ...Object.values(CONFIG.LOCAL_PROJECTS)],
     fork: (script) => {
       const child = utilityProcess.fork(script, [], { serviceName: 'Scry Search Index' });
@@ -127,7 +131,8 @@ app.whenReady().then(async () => {
     secrets,
     index,
     deviceName: os.hostname().replace(/\.local$/, ''),
-    appVersion: BUILD_INFO.version,
+    // "dev" from a checkout: the server's minimum version does not apply.
+    appVersion: reportedVersion(BUILD_INFO),
     // Hot code updates: newer code bundles are downloaded and run from the
     // next launch (lib/bundle.js). Off without a loader or a public key.
     bundles: SHELL && SHELL.publicKey ? {

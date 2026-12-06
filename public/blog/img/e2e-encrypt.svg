@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 300" role="img">
+    <title>The plugin mixes a new temporary private key with your public key to get a shared secret. It changes the shared secret into a line key and encrypts the line with it. It sends the encrypted line and the temporary public key, and deletes the temporary private key.</title>
+  <style>
+    svg { --panel-2: #1a1f2b; --border-strong: #2f374a; --text: #e8eaf1; --muted: #9198ab; --faint: #626a7e;
+  --accent: #6d8cff; --accent-soft: rgba(109,140,255,.14); --pub: #4fc08d; --pub-soft: rgba(79,192,141,.14);
+  --priv: #a68bff; --priv-soft: rgba(139,109,255,.16); --bad: #f07a6e; --bad-soft: rgba(240,122,110,.13); }
+    @media (prefers-color-scheme: light) {
+  svg { --panel-2: #f3f5fa; --border-strong: #cfd5e3; --text: #151925; --muted: #5b6377; --faint: #8c94a7;
+    --accent: #4f6ef7; --accent-soft: rgba(79,110,247,.1); --pub: #1b8a5a; --pub-soft: rgba(27,138,90,.1);
+    --priv: #7650f0; --priv-soft: rgba(118,80,240,.1); --bad: #c8463a; --bad-soft: rgba(200,70,58,.09); }
+    }
+    text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .bx { fill: var(--panel-2); stroke: var(--border-strong); }
+    .bx-acc { fill: var(--accent-soft); stroke: var(--accent); }
+    .bx-pub { fill: var(--pub-soft); stroke: var(--pub); }
+    .bx-priv { fill: var(--priv-soft); stroke: var(--priv); }
+    .bx-bad { fill: var(--bad-soft); stroke: var(--bad); }
+    .t { fill: var(--text); font-weight: 600; font-size: 15px; }
+    .s { fill: var(--muted); font-size: 12.5px; }
+    .lbl { fill: var(--faint); font-size: 11.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ln { stroke: var(--faint); stroke-width: 1.6; fill: none; }
+    .k-pub { color: var(--pub); } .k-priv { color: var(--priv); } .k-bad { color: var(--bad); } .k-acc { color: var(--accent); }
+  </style>
+  <defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0l10 5-10 5z" fill="var(--faint)"/></marker>
+  <symbol id="key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="12" r="4.5"/><path d="M12 12h10M18.5 12v3.5M21.5 12v2.5"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-7"/></symbol>
+  <symbol id="no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8.5 8.5 7 7m0-7-7 7"/></symbol>
+    </defs>
+    <rect class="bx" x="1" y="10" width="210" height="70" rx="12"/>
+    <text class="t" x="20" y="38">Temporary key pair</text>
+    <text class="s" x="20" y="58">new for each line</text>
+    <use href="#key" class="k-acc" x="168" y="30" width="28" height="28"/>
+
+    <rect class="bx-pub" x="1" y="110" width="210" height="70" rx="12"/>
+    <text class="t" x="20" y="138">Your public key</text>
+    <text class="s" x="20" y="158">from the token</text>
+    <use href="#key" class="k-pub" x="168" y="130" width="28" height="28"/>
+
+    <path class="ln" d="M214 45 C 245 45, 245 85, 268 90" marker-end="url(#ah)"/>
+    <path class="ln" d="M214 145 C 245 145, 245 105, 268 100" marker-end="url(#ah)"/>
+
+    <rect class="bx" x="271" y="60" width="160" height="70" rx="12"/>
+    <text class="t" x="351" y="90" text-anchor="middle">Shared secret</text>
+    <text class="s" x="351" y="110" text-anchor="middle">same on your Mac</text>
+
+    <path class="ln" d="M434 95 H 488" marker-end="url(#ah)"/>
+    <text class="lbl" x="461" y="86" text-anchor="middle">change</text>
+
+    <rect class="bx" x="491" y="60" width="188" height="70" rx="12"/>
+    <text class="t" x="585" y="90" text-anchor="middle">Line key</text>
+    <text class="s" x="585" y="110" text-anchor="middle">for this line only</text>
+
+    <rect class="bx" x="1" y="215" width="210" height="70" rx="12"/>
+    <text class="t" x="20" y="243">The line</text>
+    <text class="s" x="20" y="263">a prompt or a reply</text>
+
+    <path class="ln" d="M585 133 V 212" marker-end="url(#ah)"/>
+    <path class="ln" d="M214 250 H 488" marker-end="url(#ah)"/>
+    <text class="lbl" x="351" y="241" text-anchor="middle">encrypt with the line key</text>
+
+    <rect class="bx-acc" x="491" y="215" width="188" height="70" rx="12"/>
+    <use href="#lock" class="k-acc" x="507" y="236" width="26" height="26"/>
+    <text class="t" x="541" y="243">Encrypted line</text>
+    <text class="s" x="541" y="263">goes to the server</text>
+  </svg>
