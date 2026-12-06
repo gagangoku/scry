@@ -12,22 +12,22 @@ import (
 	"time"
 )
 
-// End-to-end encryption, the server's side (the scheme is in lib/e2e.js).
+// End-to-end encryption on the server (lib/e2e.js describes the scheme).
 //
-// The server never sees a session's content: the plugin encrypts every line
-// to the account's public key before it is sent, the spool holds the
-// envelopes, and only the user's Mac (holding the private key) decrypts
-// them. What the server keeps and can read: who the user is, project names,
-// session ids, line counts, sizes and arrival times (analytics and metering
-// need them).
+// The server never sees the content of a session. The plugin encrypts each
+// line to the public key of the account before it sends it. The spool keeps
+// the envelopes. Only the user's Mac (which has the private key) decrypts
+// them. The server keeps and can read: the user, project names, session ids,
+// line counts, sizes and arrival times (for analytics and usage).
 //
-// Per user it stores the account's public key and the "escrow": the private
-// key encrypted with the user's recovery code, which the server cannot open.
-// A new Mac signs in, gets the escrow and asks for the recovery code.
+// For each user, the server keeps the public key of the account and the
+// "escrow": the private key, encrypted with the recovery code of the user.
+// The server cannot open the escrow. A new Mac signs in, gets the escrow and
+// asks for the recovery code.
 
-// Apps from before end-to-end encryption cannot read the spool (it holds
-// envelopes) and cannot set up a key: they are below the minimum whatever
-// LaunchDarkly says.
+// Apps from before end-to-end encryption cannot read the spool (it has
+// envelopes) and cannot set up a key. Thus they are always below the
+// minimum, whatever LaunchDarkly says.
 const e2eMinAppVersion = "1.1.0"
 
 type AccountKey struct {
@@ -57,7 +57,7 @@ func keyID(pub []byte) string {
 	return base64.RawURLEncoding.EncodeToString(h[:16])
 }
 
-// parsePublicKey checks a b64url uncompressed P-256 point and answers its kid.
+// parsePublicKey checks a b64url uncompressed P-256 point and returns its kid.
 func parsePublicKey(pub string) (string, error) {
 	raw, err := b64uDecode(pub)
 	if err != nil {
@@ -69,16 +69,16 @@ func parsePublicKey(pub string) (string, error) {
 	return keyID(raw), nil
 }
 
-// splitToken answers the part of a project token the server checks: the
-// secret before the dot (the public key after it is for the plugin).
+// splitToken returns the part of a project token that the server checks:
+// the secret before the dot. (The public key after the dot is for the plugin.)
 func splitToken(token string) string {
 	secret, _, _ := strings.Cut(strings.TrimSpace(token), ".")
 	return secret
 }
 
-// envelopeSize checks one line is an envelope for kid and answers the size
-// of the plaintext it holds (what is metered). why is non-empty for anything
-// else: "plaintext", "kid" (another key) or "malformed".
+// envelopeSize checks that a line is an envelope for kid, and returns the
+// size of its plain text (the size that counts for usage). For other lines,
+// why is "plaintext", "kid" (a different key) or "malformed".
 func envelopeSize(line, kid string) (size int64, why string) {
 	var e struct {
 		V   int    `json:"v"`
@@ -139,8 +139,8 @@ func (s *Store) saveKeyLocked(u *User) error {
 
 // ---------- routes ----------
 
-// GET /keys: the account's public key and escrow (404 before the Mac app
-// has set one up).
+// GET /keys: the public key and escrow of the account (404 before the Mac
+// app sets up a key).
 func (s *Server) handleGetKey(w http.ResponseWriter, r *http.Request, u *User) {
 	s.store.mu.Lock()
 	k := u.Key
@@ -152,11 +152,11 @@ func (s *Server) handleGetKey(w http.ResponseWriter, r *http.Request, u *User) {
 	writeJSON(w, 200, k)
 }
 
-// PUT /keys {pub, escrow, replace?}, from the Mac app only: sets up the
-// account key, or stores a new escrow for the same key (a new recovery
-// code). A different key replaces the old one only with replace: true (the
-// user lost the recovery code and started over); lines and tokens made for
-// the old key are then refused.
+// PUT /keys {pub, escrow, replace?}, only from the Mac app: sets up the
+// account key, or keeps a new escrow for the same key (a new recovery
+// code). A different key replaces the old key only with replace: true (the
+// user lost the recovery code and started again). After that, the server
+// refuses lines and tokens for the old key.
 func (s *Server) handlePutKey(w http.ResponseWriter, r *http.Request, u *User) {
 	if !fromApp(r) {
 		writeErr(w, 403, "the encryption key is set up in the Scry Mac app")
@@ -210,7 +210,7 @@ func (s *Server) handlePutKey(w http.ResponseWriter, r *http.Request, u *User) {
 	writeJSON(w, 200, k)
 }
 
-// keyPublicLocked is /me's view of the key (no escrow).
+// keyPublicLocked is the key as /me shows it (without the escrow).
 func keyPublicLocked(u *User) any {
 	if u.Key == nil {
 		return nil

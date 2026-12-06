@@ -11,12 +11,13 @@ import (
 	"strings"
 )
 
-// The spool holds session lines that have not reached the user's Mac yet:
-// <dataDir>/spool/<userId>/active.jsonl takes new lines; a sync pull seals it
-// into <seq>.jsonl (seq from User.NextSegment), the app downloads sealed
-// segments and acks them, and acked segments are deleted. Each spooled line
-// is a record {"project","session","line"} where line is the raw JSONL line
-// as sent, so the Mac writes back exactly the bytes the plugin produced.
+// The spool keeps the session lines that are not yet on the user's Mac:
+//   - New lines go into <dataDir>/spool/<userId>/active.jsonl.
+//   - A sync pull seals that file as <seq>.jsonl (seq is User.NextSegment).
+//   - The app downloads the sealed segments and acks them.
+//   - The server deletes the acked segments.
+// Each line in the spool is a record {"project","session","line"}. line is
+// the JSONL line as the plugin sent it, so the Mac writes the same bytes.
 
 type Segment struct {
 	ID   int64 `json:"id"`
@@ -27,8 +28,8 @@ func (s *Server) spoolDir(uid string) string {
 	return filepath.Join(s.cfg.DataDir, "spool", uid)
 }
 
-// spoolBytesFromDisk sums a user's spool files (startup; afterwards the
-// count is kept in memory).
+// spoolBytesFromDisk adds the sizes of the spool files of a user. It runs at
+// startup. After that, the count is kept in memory.
 func (s *Server) spoolBytesFromDisk(uid string) int64 {
 	var n int64
 	entries, _ := os.ReadDir(s.spoolDir(uid))
@@ -53,7 +54,7 @@ func (s *Server) spoolAppend(uid string, data []byte) error {
 		f.Close()
 		return err
 	}
-	// The spool is the only server-side copy until the Mac has it.
+	// Until the Mac has the lines, the spool is the only copy on the server.
 	if err := f.Sync(); err != nil {
 		f.Close()
 		return err
@@ -61,12 +62,12 @@ func (s *Server) spoolAppend(uid string, data []byte) error {
 	return f.Close()
 }
 
-// spoolSeal turns a non-empty active.jsonl into the next numbered segment.
-// Call with the store lock held (it bumps u.NextSegment). Segment ids must
-// only ever grow: the Mac skips ids it has already applied, so a reused id
-// would be acked and deleted unread. So the new id is above every segment
-// on disk and above `applied` (the highest id the Mac says it has applied),
-// and is saved to the database before the rename.
+// spoolSeal makes a non-empty active.jsonl into the next numbered segment.
+// Hold the store lock when you call it (it increases u.NextSegment). Segment
+// ids must always increase. The Mac skips ids that it already applied, so it
+// would ack and delete a reused id without reading it. Thus the new id is
+// above all segments on disk and above `applied` (the highest id that the
+// Mac applied). The id is saved to the database before the rename.
 func (s *Server) spoolSeal(u *User, applied int64) error {
 	active := filepath.Join(s.spoolDir(u.ID), "active.jsonl")
 	info, err := os.Stat(active)
@@ -95,7 +96,7 @@ func (s *Server) segmentPath(uid string, id int64) string {
 	return filepath.Join(s.spoolDir(uid), fmt.Sprintf("%012d.jsonl", id))
 }
 
-// spoolSegments lists sealed segments, oldest first.
+// spoolSegments lists the sealed segments, oldest first.
 func (s *Server) spoolSegments(uid string) []Segment {
 	out := []Segment{}
 	entries, _ := os.ReadDir(s.spoolDir(uid))
@@ -116,11 +117,12 @@ func (s *Server) spoolSegments(uid string) []Segment {
 	return out
 }
 
-// spoolDropProject removes a deleted project's records from every spool file
-// of the user (the active one and sealed segments), so they never reach the
-// Mac. Each file is rewritten to a temporary file and renamed over the old
-// one; a segment left empty is deleted (ids only grow, so it is not reused).
-// Call with the store lock held. Answers the number of records dropped.
+// spoolDropProject removes the records of a deleted project from all spool
+// files of the user (active.jsonl and the sealed segments), so they never get
+// to the Mac. Each file is written to a temporary file, which then replaces
+// the old file. An empty segment is deleted (ids always increase, so the id
+// is not used again). Hold the store lock when you call it. Returns the
+// number of records removed.
 func (s *Server) spoolDropProject(uid, project string) (int, error) {
 	dir := s.spoolDir(uid)
 	entries, err := os.ReadDir(dir)
@@ -190,8 +192,8 @@ func (s *Server) dropProjectFromFile(uid, file, project string, sealed bool) (in
 	return dropped, nil
 }
 
-// waitChan answers a channel closed on the user's next ingest (long-poll).
-// Call with the store lock held.
+// waitChan returns a channel that closes at the next ingest of the user
+// (long poll). Hold the store lock when you call it.
 func (s *Server) waitChan(uid string) chan struct{} {
 	ch := s.waiters[uid]
 	if ch == nil {
@@ -201,7 +203,7 @@ func (s *Server) waitChan(uid string) chan struct{} {
 	return ch
 }
 
-// notify wakes the user's long-polling syncs. Call with the store lock held.
+// notify ends the long polls of the user. Hold the store lock when you call it.
 func (s *Server) notify(uid string) {
 	if ch := s.waiters[uid]; ch != nil {
 		close(ch)

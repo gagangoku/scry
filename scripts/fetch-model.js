@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Downloads smart search's model into models/bge-small-en-v1.5/ (or the
-// folder given), for development and tests. The app does not ship the
-// model: users download it from the app (Smart search set-up), into its
-// data folder. See lib/model-download.js.
+// Downloads the smart search model into models/bge-small-en-v1.5/ (or into
+// the folder that you give), for development and tests. The model is not in
+// the app. Users download it in the app (smart search set-up) into the data
+// folder of the app. See lib/model-download.js.
 //
 //   node scripts/fetch-model.js [destination dir]
 const path = require('path');

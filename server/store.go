@@ -28,32 +28,33 @@ type User struct {
 	Picture     string    `json:"picture,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	LastLoginAt time.Time `json:"lastLoginAt"`
-	// Bytes of session lines ever accepted for this user: what is metered.
+	// All bytes of session lines that the server accepted for this user. This
+	// is the usage.
 	IngestedBytes int64 `json:"ingestedBytes"`
-	// Extra bytes an admin granted (comps), on top of any subscription.
+	// More bytes that an admin gave, in addition to the subscription.
 	GrantedBytes int64 `json:"grantedBytes"`
 	// The monthly storage subscription (Stripe), if any.
 	Subscription     *Subscription       `json:"subscription,omitempty"`
 	StripeCustomerID string              `json:"stripeCustomerId,omitempty"`
 	Projects         map[string]*Project `json:"projects"`
-	// Next spool segment number; segments are numbered per user.
+	// The next spool segment number. Each user has a separate sequence.
 	NextSegment int64      `json:"nextSegment"`
 	LastSyncAt  *time.Time `json:"lastSyncAt,omitempty"`
-	// The end-to-end encryption key (crypto.go); nil until the Mac app sets one up.
+	// The end-to-end encryption key (crypto.go). nil until the Mac app sets one up.
 	Key *AccountKey `json:"-"`
 }
 
-// TokenHash is the SHA-256 of the token's secret (the part before the dot).
+// TokenHash is the SHA-256 of the secret of the token (the part before the dot).
 type Project struct {
 	TokenHash      string    `json:"tokenHash"`
 	CreatedAt      time.Time `json:"createdAt"`
 	TokenCreatedAt time.Time `json:"tokenCreatedAt"`
 }
 
-// Subscription mirrors the user's Stripe subscription: GB a month at
-// $10/GB, counted while Status is active, trialing or past_due (Stripe is
-// retrying the card). UpdatedAt is the Unix time of the Stripe data it came
-// from, so an older webhook delivered late cannot undo a newer change.
+// Subscription is a copy of the Stripe subscription of the user: GB each
+// month at $10/GB. It counts while Status is active, trialing or past_due
+// (Stripe tries the card again). UpdatedAt is the Unix time of the Stripe
+// data. Thus an old webhook that arrives late cannot undo a newer change.
 type Subscription struct {
 	ID                string     `json:"id"`
 	GB                int64      `json:"gb"`
@@ -63,7 +64,7 @@ type Subscription struct {
 	UpdatedAt         int64      `json:"updatedAt"`
 }
 
-// ActiveGB is the GB the subscription currently provides.
+// ActiveGB is the GB that the subscription gives now.
 func (s *Subscription) ActiveGB() int64 {
 	if s == nil {
 		return 0
@@ -92,8 +93,8 @@ type Store struct {
 	db         *sql.DB
 	state      State
 	tokens     map[string]projectRef // project token hash -> project
-	dirtyUsers map[string]bool       // counters changed since the last Flush
-	// Analytics not yet written (analytics.go).
+	dirtyUsers map[string]bool       // counters that changed after the last Flush
+	// Analytics that are not yet written (analytics.go).
 	pendingSessions map[sessKey]*sessDelta
 	pendingDays     map[dayKey]*dayDelta
 }
@@ -116,8 +117,9 @@ var (
 	leadDots   = regexp.MustCompile(`^\.+`)
 )
 
-// sanitizeName mirrors lib/core.js: names become directory and file names on
-// the Mac, so only [a-zA-Z0-9._-], never a leading dot, at most 128 chars.
+// sanitizeName does the same as in lib/core.js. Names become folder and file
+// names on the Mac, so they use only [a-zA-Z0-9._-], do not start with a
+// dot, and have at most 128 characters.
 func sanitizeName(s string) string {
 	s = unsafeName.ReplaceAllString(strings.TrimSpace(s), "_")
 	s = leadDots.ReplaceAllString(s, "_")

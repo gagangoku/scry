@@ -19,7 +19,7 @@ import (
 
 const googleCertsURL = "https://www.googleapis.com/oauth2/v3/certs"
 
-// GoogleClaims are the ID token claims we use.
+// GoogleClaims are the ID token claims that the server uses.
 type GoogleClaims struct {
 	Iss           string          `json:"iss"`
 	Aud           json.RawMessage `json:"aud"`
@@ -35,10 +35,13 @@ type authError struct{ msg string }
 
 func (e authError) Error() string { return e.msg }
 
-// GoogleVerifier checks Google ID tokens: RS256 signature against Google's
-// published keys (cached per Cache-Control, refetched on an unknown key id),
-// issuer, audience (one of our OAuth client ids: the web page's and the Mac
-// app's), expiry, and a verified email.
+// GoogleVerifier checks Google ID tokens:
+//   - the RS256 signature, with the public keys of Google (cached as
+//     Cache-Control tells, and read again for an unknown key id);
+//   - the issuer;
+//   - the audience (one of the OAuth client ids of the web page and the Mac app);
+//   - the expiry;
+//   - a verified email.
 type GoogleVerifier struct {
 	CertsURL  string
 	ClientIDs []string
@@ -104,7 +107,7 @@ func (v *GoogleVerifier) key(kid string) (*rsa.PublicKey, error) {
 	if k := v.keys[kid]; k != nil {
 		return k, nil
 	}
-	// Google rotates keys: refetch once on an unknown kid.
+	// Google changes its keys. For an unknown kid, read the keys again one time.
 	if err := v.fetchKeys(); err != nil {
 		return nil, err
 	}
