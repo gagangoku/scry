@@ -358,11 +358,14 @@ function post(port, body, headers = {}) {
   const doomed = createProject(dataDir, 'doomed');
   fs.writeFileSync(path.join(dataDir, 'doomed', 'd1.jsonl'), '{"msg":"doomed words"}\n');
   setArchived({ dataDir, project: 'doomed', id: 'd1' });
+  fs.mkdirSync(path.join(dataDir, '.undecryptable', 'doomed'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, '.undecryptable', 'doomed', 'd1.jsonl'), '{}\n');
   assert.strictEqual((await send('/projects/delete', '{"name":"ghost"}', json)).status, 404);
   assert.strictEqual((await send('/projects/delete', '{"name":"../work"}', json)).status, 400);
   r = await send('/projects/delete', '{"name":"doomed"}', json);
   assert.strictEqual(r.status, 200);
   assert.ok(!fs.existsSync(path.join(dataDir, 'doomed')));
+  assert.ok(!fs.existsSync(path.join(dataDir, '.undecryptable', 'doomed')));
   assert.strictEqual(projectForToken(dataDir, doomed.token), null);
   assert.ok(!projectInfo(dataDir).some((p) => p.name === 'doomed'));
   assert.deepStrictEqual(JSON.parse((await get('/sessions?archived=1')).data), []);

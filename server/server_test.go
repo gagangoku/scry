@@ -44,6 +44,7 @@ type fixture struct {
 	stripe  []url.Values
 	subQty  int64 // the fake Stripe subscription's quantity
 	dataDir string
+	keys    map[string]*testKey // per Google sub: the account's encryption key
 }
 
 func b64(v any) string {
@@ -66,7 +67,7 @@ func (f *fixture) idToken(claims map[string]any, key *rsa.PrivateKey, kid string
 func newFixture(t *testing.T, mutate func(*Config)) *fixture {
 	t.Helper()
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	f := &fixture{t: t, key: key, dataDir: t.TempDir()}
+	f := &fixture{t: t, key: key, dataDir: t.TempDir(), keys: map[string]*testKey{}}
 	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
@@ -193,8 +194,23 @@ func (f *fixture) signIn(sub, email string) map[string]string {
 	return map[string]string{"Cookie": strings.Split(c, ";")[0]}
 }
 
-// device signs the Mac app in (desktop client id) and answers its bearer header.
+// device signs the Mac app in and sets up the account's encryption key, as
+// the app does, and answers its bearer header.
 func (f *fixture) device(sub, email string) map[string]string {
+	f.t.Helper()
+	h := f.deviceNoKey(sub, email)
+	k := f.keys[sub]
+	if k == nil {
+		k = newTestKey()
+		f.keys[sub] = k
+	}
+	r := f.do("PUT", "/keys", map[string]any{"pub": k.pub, "escrow": k.escrow()}, h)
+	expect(f.t, r.status, 200, "set up the key "+string(r.body))
+	return h
+}
+
+// deviceNoKey signs the Mac app in (desktop client id) and answers its bearer header.
+func (f *fixture) deviceNoKey(sub, email string) map[string]string {
 	f.t.Helper()
 	r := f.do("POST", "/auth/google", map[string]string{
 		"credential": f.idToken(map[string]any{"sub": sub, "email": email, "aud": testDesktop}, f.key, "k1"),
@@ -220,10 +236,18 @@ func (f *fixture) newProject(sub, email, name string) string {
 	return r.json["token"].(string)
 }
 
+// ingest sends lines as the plugin does: each encrypted to the public key in
+// the token, for that project and session.
 func (f *fixture) ingest(token, project, session string, lines ...string) resp {
-	return f.do("POST", "/ingest", strings.Join(lines, "\n")+"\n", map[string]string{
-		"Authorization": "Bearer " + token, "X-Project": project, "X-Session-Id": session, "Content-Type": "application/x-ndjson",
-	})
+	_, pub, _ := strings.Cut(token, ".")
+	if pub == "" {
+		return f.rawIngest(token, project, session, lines...)
+	}
+	sealed := make([]string, len(lines))
+	for i, l := range lines {
+		sealed[i] = encryptTestLine(pub, project, sanitizeName(session), l)
+	}
+	return f.rawIngest(token, project, session, sealed...)
 }
 
 func TestPublicRoutes(t *testing.T) {
@@ -344,14 +368,26 @@ func TestProjectsArePerUser(t *testing.T) {
 	da, db := f.device("1", "a@x.com"), f.device("2", "b@x.com")
 	for _, c := range []struct {
 		h    map[string]string
+		sub  string
 		want string
-	}{{da, "alice"}, {db, "bob"}} {
+	}{{da, "1", "alice"}, {db, "2", "bob"}} {
 		r := f.do("POST", "/sync/pull", map[string]any{}, c.h)
 		segs := r.json["segments"].([]any)
 		id := int64(segs[0].(map[string]any)["id"].(float64))
 		body := string(f.do("GET", fmt.Sprintf("/sync/segment?id=%d", id), nil, c.h).body)
-		if !strings.Contains(body, c.want) || strings.Contains(body, map[string]string{"alice": "bob", "bob": "alice"}[c.want]) {
-			t.Fatalf("segment for %s: %s", c.want, body)
+		var all []string
+		for _, l := range strings.Split(strings.TrimSpace(body), "\n") {
+			var rec spoolRecord
+			json.Unmarshal([]byte(l), &rec)
+			pt, err := f.keys[c.sub].decrypt(rec.Project, rec.Session, rec.Line)
+			if err != nil {
+				t.Fatalf("segment for %s does not decrypt with their key: %v", c.want, err)
+			}
+			all = append(all, pt)
+		}
+		joined := strings.Join(all, "\n")
+		if !strings.Contains(joined, c.want) || strings.Contains(joined, map[string]string{"alice": "bob", "bob": "alice"}[c.want]) {
+			t.Fatalf("segment for %s: %s", c.want, joined)
 		}
 	}
 }
@@ -379,8 +415,10 @@ func TestSyncDrainsTheSpool(t *testing.T) {
 		got = append(got, rec)
 	}
 	expect(t, len(got), 2, "records")
-	expect(t, got[0].Line, lines[0], "raw line 0")
-	expect(t, got[1].Line, lines[1], "raw line 1")
+	for i := range lines {
+		pt, err := f.keys["1"].decrypt(got[i].Project, got[i].Session, got[i].Line)
+		expect(t, [2]any{pt, err}, [2]any{lines[i], nil}, fmt.Sprintf("line %d decrypts to what was sent", i))
+	}
 	expect(t, got[0].Project+"/"+got[0].Session, "work/sess-1", "where")
 	pending := f.do("GET", "/me", nil, web).json["pendingBytes"].(float64)
 	if pending <= 0 {
@@ -422,7 +460,9 @@ func TestSyncDrainsTheSpool(t *testing.T) {
 }
 
 func TestQuotasAndSpoolCap(t *testing.T) {
-	f := newFixture(t, nil) // free 2000 bytes, spool 5000 bytes
+	// free 2000 bytes; spool 10000 bytes (it holds envelopes, larger than the
+	// plaintext that is metered)
+	f := newFixture(t, func(c *Config) { c.SpoolBytes = 10000 })
 	web := f.signIn("1", "a@x.com")
 	tok := f.newProject("1", "a@x.com", "work")
 	line := `{"x":"` + strings.Repeat("a", 590) + `"}` // 598 bytes + newline
@@ -510,7 +550,7 @@ func TestQuotasAndSpoolCap(t *testing.T) {
 	expect(t, f.stripe[len(f.stripe)-1].Get("customer"), "cus_1", "same Stripe customer")
 	expect(t, hook(subEvent("customer.subscription.updated", "active", 5, now+30), "whsec", now).status, 200, "active again")
 
-	// The spool cap: unsynced data beyond 5000 bytes is refused with 507
+	// The spool cap: unsynced data beyond 10000 bytes is refused with 507
 	var last resp
 	for i := 0; i < 10; i++ {
 		if last = f.ingest(tok, "work", "s", line); last.status != 200 {
@@ -594,9 +634,10 @@ func TestSegmentIDsOnlyGrow(t *testing.T) {
 	f.srv.store.mu.Unlock()
 	f.ingest(tok, "p", "s", `{"n":2}`)
 	expect(t, pull(), []int64{1, 2}, "no id reused")
-	body := string(f.do("GET", "/sync/segment?id=1", nil, dev).body)
-	if !strings.Contains(body, `\"n\":1`) {
-		t.Fatalf("segment 1 overwritten: %s", body)
+	var rec spoolRecord
+	json.Unmarshal(f.do("GET", "/sync/segment?id=1", nil, dev).body, &rec)
+	if pt, _ := f.keys["1"].decrypt(rec.Project, rec.Session, rec.Line); pt != `{"n":1}` {
+		t.Fatalf("segment 1 overwritten: %q", pt)
 	}
 }
 
@@ -634,7 +675,7 @@ func TestDatabase(t *testing.T) {
 	var project, hash string
 	db.QueryRow(`SELECT name, token_hash FROM projects WHERE user_id = 'g_1'`).Scan(&project, &hash)
 	expect(t, project, "work", "project row")
-	expect(t, hash, hashToken(tok), "token hash")
+	expect(t, hash, hashToken(splitToken(tok)), "token hash")
 	// Expired sessions are dropped on Flush
 	f.srv.store.mu.Lock()
 	for _, sess := range f.srv.store.state.Sessions {
@@ -693,7 +734,10 @@ func TestImportStateJSON(t *testing.T) {
 	expect(t, me["subscribedGB"], 2, "subscription")
 	expect(t, me["allowanceBytes"], 2000+GB+2*GB, "allowance")
 	expect(t, f.do("GET", "/me", nil, map[string]string{"Cookie": sessionCookie + "=dead"}).status, 401, "expired session not imported")
-	expect(t, f.ingest("scry_old", "work", "s", `{"a":1}`).status, 200, "imported project token works")
+	// The token is still known, but there is no key to encrypt to until the
+	// user's Mac app sets one up (and issues a new token that carries it)
+	r := f.ingest("scry_old", "work", "s", `{"a":1}`)
+	expect(t, r.status, 409, "imported project token needs a key")
 }
 
 func TestCompareVersions(t *testing.T) {
@@ -717,7 +761,7 @@ func TestCompareVersions(t *testing.T) {
 func TestMacVersionPolicy(t *testing.T) {
 	// latest.json as the build workflow publishes it
 	var latestMu sync.Mutex
-	latestJSON := `{"version":"1.1.0","notes":"Faster search","build":"57","builtAt":"2026-12-01T10:00:00Z"}`
+	latestJSON := `{"version":"1.3.0","notes":"Faster search","build":"57","builtAt":"2026-12-01T10:00:00Z"}`
 	release := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		latestMu.Lock()
 		defer latestMu.Unlock()
@@ -741,39 +785,44 @@ func TestMacVersionPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No flag yet: nothing is required; 1.0.0 is offered 1.1.0
-	r := f.do("GET", "/mac/version?version=1.0.0", nil, nil)
+	// No flag yet: the minimum is the first app with end-to-end encryption;
+	// 1.1.0 is offered 1.3.0, and apps from before encryption must update
+	r := f.do("GET", "/mac/version?version=1.1.0", nil, nil)
 	expect(t, r.status, 200, "public")
-	expect(t, [3]any{r.json["minimum"], r.json["required"], r.json["available"]}, [3]any{"", false, true}, "no minimum")
+	expect(t, [3]any{r.json["minimum"], r.json["required"], r.json["available"]}, [3]any{e2eMinAppVersion, false, true}, "encryption floor")
+	expect(t, f.do("GET", "/mac/version?version=1.0.9", nil, nil).json["required"], true, "an app without encryption must update")
 	expect(t, r.json["notes"], "Faster search", "notes from latest.json")
 	expect(t, r.json["download"].(map[string]any)["arm64"], "https://dl/arm64.dmg", "download link")
-	expect(t, r.json["sources"].(map[string]any)["minimum"], "LaunchDarkly flag scry-mac-min-version", "minimum source")
-	expect(t, f.do("GET", "/mac/version?version=1.1.0", nil, nil).json["available"], false, "on latest")
+	expect(t, r.json["sources"].(map[string]any)["minimum"], "at least 1.1.0 for end-to-end encryption (LaunchDarkly flag scry-mac-min-version)", "minimum source")
+	expect(t, f.do("GET", "/mac/version?version=1.3.0", nil, nil).json["available"], false, "on latest")
 
 	// Setting the flag applies at once, with no restart
-	td.Update(td.Flag(minVersionFlag).ValueForAll(ldvalue.String("1.0.5")))
-	r = f.do("GET", "/mac/version?version=1.0.0", nil, nil)
-	expect(t, [2]any{r.json["minimum"], r.json["required"]}, [2]any{"1.0.5", true}, "below the LaunchDarkly minimum")
-	r = f.do("GET", "/mac/version?version=1.0.7", nil, nil)
+	td.Update(td.Flag(minVersionFlag).ValueForAll(ldvalue.String("1.1.5")))
+	r = f.do("GET", "/mac/version?version=1.1.0", nil, nil)
+	expect(t, [2]any{r.json["minimum"], r.json["required"]}, [2]any{"1.1.5", true}, "below the LaunchDarkly minimum")
+	r = f.do("GET", "/mac/version?version=1.1.7", nil, nil)
 	expect(t, [2]any{r.json["required"], r.json["available"]}, [2]any{false, true}, "between minimum and latest")
 
 	// The app's API calls below the minimum are refused; others are not
 	dev := f.device("1", "a@x.com")
 	user := f.signIn("1", "a@x.com")
-	old := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.0"}
+	old := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.1.0"}
 	r = f.do("POST", "/sync/pull", map[string]any{}, old)
 	expect(t, r.status, 426, "old app refused")
-	if !strings.Contains(r.json["error"].(string), "update to 1.0.5 or later") {
+	if !strings.Contains(r.json["error"].(string), "update to 1.1.5 or later") {
 		t.Fatalf("426 message: %s", r.json["error"])
 	}
-	ok := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.5"}
+	ok := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.1.5"}
 	expect(t, f.do("POST", "/sync/pull", map[string]any{}, ok).status, 200, "minimum is fine")
 	expect(t, f.do("GET", "/me", nil, user).status, 200, "browsers send no version")
 	expect(t, f.do("GET", "/mac/version?version=1.0.0", nil, map[string]string{appVersionHeader: "1.0.0"}).status, 200, "the check itself is never refused")
 
-	// A flag value that is not a version, or a removed flag: fail open
+	// A flag value that is not a version, or a removed flag: fail open (to
+	// the encryption floor)
 	td.Update(td.Flag(minVersionFlag).ValueForAll(ldvalue.String("soon")))
 	expect(t, f.do("POST", "/sync/pull", map[string]any{}, old).status, 200, "bad flag value ignored")
+	pre := map[string]string{"Authorization": dev["Authorization"], appVersionHeader: "1.0.40"}
+	expect(t, f.do("POST", "/sync/pull", map[string]any{}, pre).status, 426, "an app without encryption is still refused")
 
 	// A new build: the latest follows latest.json; a broken one keeps the last good
 	latestMu.Lock()
@@ -866,7 +915,7 @@ func TestDeleteProject(t *testing.T) {
 	for _, sg := range r.json["segments"].([]any) {
 		all += string(f.do("GET", fmt.Sprintf("/sync/segment?id=%d", int64(sg.(map[string]any)["id"].(float64))), nil, dev).body)
 	}
-	if strings.Contains(all, "gone") || strings.Count(all, "kept") != 3 {
+	if strings.Contains(all, `"project":"work"`) || strings.Count(all, `"project":"keep"`) != 3 {
 		t.Fatalf("segments after delete: %s", all)
 	}
 	// Analytics forget it too
