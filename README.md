@@ -195,9 +195,11 @@ viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
   and the account. The refresh icon in the header spins while it works and
   is still otherwise (red, with the reason on hover, when it cannot
   refresh); click it to refresh now. Projects refresh every 30 seconds.
-- Signed out, the app still works on local data, and its local
-  `/ingest` (projects created in the app, `http://127.0.0.1:9999/ingest`)
-  still accepts lines from a plugin on the same Mac.
+- Signed out, the app still works on local data. Creating a project or
+  generating a token asks you to sign in first: both live on the scry
+  server, and the token dialog shows `SCRY_INGEST_URL=https://usescry.com/ingest`,
+  since Claude sessions in the cloud cannot reach the Mac's
+  `127.0.0.1:9999`.
 
 ### Building the DMG
 

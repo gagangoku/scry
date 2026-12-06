@@ -473,12 +473,20 @@
       return data;
     };
     // createProject / rotateToken answer { name, token, createdAt } or { error }.
-    // Signed in to the scry server (desktop app), projects and tokens live
-    // there; otherwise they are this machine's local ingest projects.
+    // In the desktop app, projects and tokens live on the scry server
+    // (https://usescry.com): Claude sessions in the cloud cannot reach this
+    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
+    // Elsewhere (a self-hosted node server) they are local ingest projects.
+    async function viaCloud(cloudPath, localPath, body) {
+      if (cloud && cloud.configured && !cloud.signedIn) await signIn();
+      if (cloudOn()) return postJson(cloudPath, body);
+      if (cloud && cloud.configured) return { error: 'Sign in to Scry first: projects and tokens are created on the scry server.' };
+      return postJson(localPath, body);
+    }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => postJson(cloudOn() ? 'cloud/create-project' : 'projects', { name }),
-      rotateToken: (name) => postJson(cloudOn() ? 'cloud/token' : 'projects/token', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
       sessions: (project) => getJson('sessions?' + projParam(project)),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
