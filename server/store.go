@@ -41,8 +41,11 @@ type User struct {
 	// Next spool segment number; segments are numbered per user.
 	NextSegment int64      `json:"nextSegment"`
 	LastSyncAt  *time.Time `json:"lastSyncAt,omitempty"`
+	// The end-to-end encryption key (crypto.go); nil until the Mac app sets one up.
+	Key *AccountKey `json:"-"`
 }
 
+// TokenHash is the SHA-256 of the token's secret (the part before the dot).
 type Project struct {
 	TokenHash      string    `json:"tokenHash"`
 	CreatedAt      time.Time `json:"createdAt"`

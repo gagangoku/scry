@@ -18,7 +18,113 @@ Claude Code ──POST /ingest──▶ scry server ──sync──▶ Scry for
   arrives, and is where sessions are read and searched. It backs up to the
   user's own Google Drive on a schedule, like WhatsApp.
 - **The plugin** ([`claude-chat-logger/`](claude-chat-logger/)) sends each
-  prompt and turn from Claude Code to the server.
+  prompt and turn from Claude Code to the server, encrypted.
+
+Everything is **end-to-end encrypted** (below): the server stores and
+forwards ciphertext only, and neither it nor its admins can read a session.
+
+## End-to-end encryption
+
+The scheme is in [`lib/e2e.js`](lib/e2e.js) (Mac app; the plugin's copy is in
+[`register.ts`](claude-chat-logger/hooks/register.ts), the server's checks in
+[`server/crypto.go`](server/crypto.go)).
+
+- **Account key.** On the first sign-in, the Mac app makes a P-256 key pair
+  and a **recovery code** (160 random bits, shown as
+  `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`). It uploads the public key and
+  the *escrow*: the private key encrypted (AES-256-GCM, key from HKDF of
+  the code) with the recovery code. The server cannot open the escrow. The
+  private key is kept on the Mac in `e2e-keys.json` (in
+  `~/Library/Application Support/Scry/`, encrypted with the Keychain), per
+  account, so it survives signing out and in, and app updates.
+- **Tokens carry the public key**: `scry_<secret>.<public key>`. The plugin
+  sends only the secret as `Authorization: Bearer` (the server keeps its
+  SHA-256) and encrypts to the public key. The app checks that every token
+  the server issues carries the account's own key, so a server cannot slip
+  in a key of its own.
+- **Every line is encrypted before it leaves Claude Code**: a fresh P-256
+  key per line, ECDH with the account key, HKDF-SHA256, AES-256-GCM, with the
+  project and session as associated data (a line moved to another session
+  does not decrypt). The envelope is `{"v":1,"kid","epk","iv","ct"}`.
+  `/ingest` refuses plaintext (`400`) and lines for a key the account no
+  longer uses (`409`).
+- **The Mac decrypts as it syncs**, so `~/.jsonl-sessions/` stays plaintext
+  on the Mac and search works as before. Without the key, the app syncs
+  nothing (and acks nothing): sessions wait, encrypted, on the server.
+- **Drive backups are encrypted** with the account key (1 MiB authenticated
+  chunks; truncation or tampering fails) and carry the escrow, so the backup
+  plus the recovery code is everything needed.
+- **What the server can see**: the account (Google id, email, name),
+  project names, session ids, the number and size of lines, and when they
+  arrived; that is what metering and `/analytics` use. Sizes are metered as
+  the plaintext's size (the envelope's ciphertext minus the 16-byte tag), so
+  encryption costs the user nothing.
+- **Not covered**: the plugin's local `~/.claude/chat-log.jsonl` in the
+  Claude environment, and the session files on the Mac, are plaintext (the
+  user's own machines). A malicious app or plugin *build* could exfiltrate;
+  that is the trust anyone places in the software they install.
+
+### Keeping the recovery code in Google Drive (opt-in)
+
+When the code is shown, **Also keep it in my Google Drive** (off by
+default; later, **Account → Keep in Google Drive…**, which asks for the
+code) saves it as `scry-recovery-code.json` in the same hidden app folder as
+the backup. A new Mac then unlocks by signing in alone: it finds the code,
+opens the escrow, and restores the backup. New recovery codes and starting
+over update the Drive copy; **Remove from Google Drive** deletes it. A copy
+for a key the account no longer uses is ignored.
+
+The trade: the scry server still cannot read anything (it never has Drive
+access), but anyone who gets into the user's Google account can, since the
+backup and the code are then side by side. Without it, a stolen Google
+account gets only an encrypted backup.
+
+### Recovering after the app (or the Mac) is gone
+
+What the user needs: **the same Google account** and **the recovery code**
+(or only the Google account, with the code kept in Drive: sign in and the
+app unlocks and restores by itself).
+
+1. Install Scry (the DMG from usescry.com) and **Sign in** with the same
+   Google account.
+2. The app finds the account's key on the server but not on this Mac and
+   asks for the **recovery code**. Enter it (case, spaces and dashes do not
+   matter; `O`/`0` and `I`/`L`/`1` are interchangeable).
+3. Done: the app unlocks the key, **restores the Google Drive backup**
+   (merging, nothing local is overwritten with older data), and syncs the
+   sessions that waited on the server meanwhile. Project tokens keep
+   working: the Claude environments need no change.
+
+Notes:
+
+- Moving `Scry.app` to the Trash does not remove
+  `~/Library/Application Support/Scry/`, so reinstalling on the same Mac
+  usually finds the key and needs no code at all.
+- Any Mac still signed in can show a new code: **Account → New recovery
+  code** (the old code stops working; the key, tokens and data stay).
+- **Recovery code lost and no Mac with the key left**: nothing encrypted can
+  be read again, by the user or by scry. **I lost it → Start over** makes a
+  new key (and code); the old Drive backup and anything waiting on the
+  server stay unreadable (lines that fail to decrypt are kept in
+  `~/.jsonl-sessions/.undecryptable/`), and every project needs a new token
+  in its Claude environments. A backup made before starting over still opens
+  with the old code if it turns up (Restore asks for it).
+
+### Rolling it out
+
+The server refuses apps below **1.1.0** (`e2eMinAppVersion`; whatever
+LaunchDarkly says), since older apps cannot decrypt, and refuses plaintext
+ingest. So, in order:
+
+1. Build and publish the Mac app (1.1.x) with **Build macOS app**.
+2. Deploy the server. Older apps show *Update required*.
+3. Users update, sign in (the app sets up the key and shows the recovery
+   code), and replace each project's token (**Token** → new token) in their
+   Claude environments; the new plugin (from `/plugin`, re-run the setup
+   script) encrypts. Old tokens get `409` until replaced; old plugins get
+   `400`. Lines already in the spool from before stay readable (plaintext
+   lines are written as they are), and the first new backup replaces the old
+   plaintext one in Drive.
 
 ## Pricing
 
@@ -81,6 +187,9 @@ Users, projects, subscriptions and sign-in sessions are in SQLite,
 - `projects`: per user, with the SHA-256 of the ingest token.
 - `sessions`: the SHA-256 of each browser cookie and Mac device token, its
   user, expiry and device name.
+- `user_keys`: per user, the end-to-end encryption public key, its id, and
+  the escrow (the private key locked with the recovery code, unreadable to
+  the server).
 
 The server keeps all rows in memory too and writes through on every change;
 usage counters (ingested bytes, last sync) are written in batches every 2
@@ -110,22 +219,28 @@ Cloud Storage (`deploy/backup-gcs.yaml`); the header of
   last sync.
 - `GET /projects`: the user's projects. `POST /projects {name}` and
   `POST /projects/token {name}` create a project and rotate its token, **from
-  the Mac app only** (its device token; a browser gets `403`). Projects are
-  per user (two users can both have `work`); a token is shown once.
+  the Mac app only** (its device token; a browser gets `403`), once the
+  account has a key (`409` before). Projects are per user (two users can
+  both have `work`); a token (`scry_<secret>.<public key>`) is shown once.
+- `GET /keys`: the account's public key, key id and escrow (`404` before
+  one is set up). `PUT /keys {pub, escrow, replace?}`, Mac app only: sets
+  it up, or stores a new escrow (new recovery code) for the same key; a
+  different key needs `replace: true` (`409` otherwise).
 - `GET /analytics[?days=30]`: per project, sessions, sessions active in the
   last 7 days, lines, bytes and last activity, and per-day lines and bytes.
   The web account page shows them as tiles, a 30-day chart and a table.
   Only session ids and counts are kept (`project_sessions`, `usage_daily`),
   never session content.
-- `POST /ingest` with `Authorization: Bearer <project token>`: JSONL lines.
-  Every line needs a project (`X-Project`, else a `project` field) equal to the
-  token's (400/403), the session is `X-Session-Id`, else `sessionId`, else
-  `default`. All or nothing; `402` over the allowance, `507` when 50 MB are
-  already waiting for the user's Mac.
+- `POST /ingest` with `Authorization: Bearer <project token>` (the secret
+  before the dot is enough): JSONL lines, each an encrypted envelope for the
+  account's key (`400` for plaintext, `409` for another key). The project
+  (`X-Project`) must be the token's (400/403); the session is
+  `X-Session-Id`, else `default`. All or nothing; `402` over the allowance,
+  `507` when 50 MB are already waiting for the user's Mac.
 - Sync, for the Mac app: `POST /sync/pull?wait=25` seals what has arrived and
   lists waiting segments, holding the request until something arrives (long
   poll); `GET /sync/segment?id=` returns one as JSONL records
-  `{"project","session","line"}` (`line` is the raw line as sent);
+  `{"project","session","line"}` (`line` is the envelope as sent);
   `POST /sync/ack {ids}` deletes them from the server.
 - `POST /billing/storage {gb}`: without a subscription, answers `{url}` of
   Stripe Checkout; with one, changes its quantity (prorated) and answers
@@ -161,7 +276,7 @@ viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
   `~/Library/Application Support/Scry/account.json`. After sign-in the app
   registers itself to open at login, hidden, so it keeps syncing.
 - **Sync** ([`lib/sync.js`](lib/sync.js)): a loop long-polls `/sync/pull`,
-  downloads each segment, appends its lines to
+  downloads each segment, decrypts and appends its lines to
   `~/.jsonl-sessions/<project>/<session>.jsonl` (fsynced), records the segment
   as applied, then acks it so the server deletes it. A segment applied but not
   acked (the app quit in between) is skipped by id when it comes again, so
@@ -175,9 +290,9 @@ viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
   drops a file that could match.
 - **Google Drive backup** ([`lib/backup.js`](lib/backup.js)): daily by
   default (or weekly, or off), checked hourly, skipped when nothing changed.
-  It uploads one `scry-backup.tar.gz` of all session files to the Drive
-  `appDataFolder` (resumable upload, streamed from disk), replacing the last
-  one. **Restore** downloads it and merges: a session comes back when it is
+  It uploads one `scry-backup.tar.gz`, encrypted with the account key, of
+  all session files to the Drive `appDataFolder` (resumable upload, streamed
+  from disk), replacing the last one. **Restore** downloads it and merges: a session comes back when it is
   missing locally or the local copy is shorter.
 - **Account** (the chip in the header): storage used, subscribing (opens
   Stripe Checkout in the browser) or changing the GB, the Billing Portal, sync state and what is waiting on the

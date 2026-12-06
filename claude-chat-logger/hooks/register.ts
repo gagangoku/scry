@@ -18,8 +18,11 @@ const LOG = '$HOME/.claude/chat-log.jsonl'
 // HTTP ingestion is driven by three environment variables:
 // SCRY_INGEST_URL — the scry ingest endpoint (https://usescry.com), e.g.
 //   https://usescry.com/ingest. Unset: no HTTP ingestion, local file only.
-// SCRY_INGEST_TOKEN — the project's token from scry (New project / Token),
-//   sent as Authorization: Bearer <token>.
+// SCRY_INGEST_TOKEN — the project's token from scry (New project / Token):
+//   "<secret>.<public key>". The secret is sent as Authorization: Bearer; the
+//   public key is the scry account's, and every line is encrypted to it
+//   before it leaves this machine (see <scry-crypto> below), so the scry
+//   server only ever holds ciphertext. Only the user's Scry Mac app can read it.
 // SCRY_PROJECT — the scry project these sessions belong to, sent as X-Project.
 //   Required by scry: unset, HTTP ingestion is off (local file only) with a
 //   one-time warning. Use one project per Claude account to keep their
@@ -158,21 +161,98 @@ async function appendLine($: EngineInterface, line: string): Promise<void> {
   if (r.exitCode !== 0) throw new Error(r.stderr.slice(0, 300))
 }
 
-async function ingest($: EngineInterface, url: string, project: string, line: string, sessionId: string): Promise<void> {
+// <scry-crypto> End-to-end encryption, the scheme in scry's lib/e2e.js (keep
+// them in step). Each line gets a fresh P-256 key pair; ECDH with the
+// account's public key (from the token) and HKDF-SHA256 (salt epk || pub,
+// info "scry/v1/line") give an AES-256-GCM key; the aad binds the line to its
+// project and session. The envelope is {"v":1,"kid","epk","iv","ct"}, all
+// base64url, kid = the first 16 bytes of SHA-256(pub). WebCrypto does the
+// work; where the engine has none, the same steps run in a `node` subprocess.
+const te = new TextEncoder()
+function b64u(bytes: Uint8Array): string {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+function unb64u(s: string): Uint8Array {
+  const t = s.replace(/-/g, '+').replace(/_/g, '/')
+  const bin = atob(t + '==='.slice((t.length + 3) % 4))
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+// scry's session and project names: [a-zA-Z0-9._-], no leading dot, at most 128.
+const sanitizeName = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 128)
+const lineAad = (project: string, session: string) => te.encode(`scry/v1/line\n${project}\n${session}`)
+
+async function webSeal(subtle: SubtleCrypto, pubB64: string, project: string, session: string, line: string): Promise<string> {
+  const pub = unb64u(pubB64)
+  const curve = { name: 'ECDH', namedCurve: 'P-256' }
+  const recipient = await subtle.importKey('raw', pub, curve, false, [])
+  const eph = (await subtle.generateKey(curve, true, ['deriveBits'])) as CryptoKeyPair
+  const epk = new Uint8Array(await subtle.exportKey('raw', eph.publicKey))
+  const shared = await subtle.deriveBits({ name: 'ECDH', public: recipient } as EcdhKeyDeriveParams, eph.privateKey, 256)
+  const salt = new Uint8Array(epk.length + pub.length)
+  salt.set(epk)
+  salt.set(pub, epk.length)
+  const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey'])
+  const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: te.encode('scry/v1/line') }, ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt'])
+  const iv = new Uint8Array(12)
+  globalThis.crypto.getRandomValues(iv)
+  const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: lineAad(project, session) }, key, te.encode(line)))
+  const kid = new Uint8Array(await subtle.digest('SHA-256', pub)).subarray(0, 16)
+  return JSON.stringify({ v: 1, kid: b64u(kid), epk: b64u(epk), iv: b64u(iv), ct: b64u(ct) })
+}
+
+// The same, for `node -e`, reading {pub, project, session, line} on stdin.
+const NODE_SEAL = `const c=require('crypto');let d='';process.stdin.on('data',x=>d+=x).on('end',()=>{const a=JSON.parse(d);
+const pub=Buffer.from(a.pub,'base64url');const e=c.createECDH('prime256v1');e.generateKeys();const epk=e.getPublicKey(null,'uncompressed');
+const k=Buffer.from(c.hkdfSync('sha256',e.computeSecret(pub),Buffer.concat([epk,pub]),Buffer.from('scry/v1/line'),32));
+const iv=c.randomBytes(12);const g=c.createCipheriv('aes-256-gcm',k,iv);g.setAAD(Buffer.from('scry/v1/line\\n'+a.project+'\\n'+a.session));
+const ct=Buffer.concat([g.update(a.line,'utf8'),g.final(),g.getAuthTag()]);
+const kid=c.createHash('sha256').update(pub).digest().subarray(0,16);
+process.stdout.write(JSON.stringify({v:1,kid:kid.toString('base64url'),epk:epk.toString('base64url'),iv:iv.toString('base64url'),ct:ct.toString('base64url')}))})`
+
+const subtle: SubtleCrypto | undefined = globalThis.crypto?.subtle
+
+async function seal($: EngineInterface, pub: string, project: string, session: string, line: string): Promise<string> {
+  if (subtle !== undefined) {
+    try {
+      return await webSeal(subtle, pub, project, session, line)
+    } catch {
+      // No P-256 ECDH in this WebCrypto: use node.
+    }
+  }
+  const r = await $.process.run(['node', '-e', NODE_SEAL], { stdin: JSON.stringify({ pub, project, session, line }), timeoutMs: 15000 })
+  if (r.exitCode !== 0 || !r.stdout.startsWith('{')) throw new Error(`encryption failed: ${r.stderr.slice(0, 200)}`)
+  return r.stdout
+}
+// </scry-crypto>
+
+async function ingest($: EngineInterface, url: string, project: string, line: string, rawSessionId: string): Promise<void> {
+  const token = (await $.env.get('SCRY_INGEST_TOKEN'))?.trim() ?? ''
+  const [secret, pub] = token.split('.')
+  if (!secret) throw new Error('SCRY_INGEST_TOKEN is not set')
+  // Never send plaintext: a token without the public key is from before
+  // scry was end-to-end encrypted.
+  if (!pub) throw new Error('SCRY_INGEST_TOKEN has no encryption key: generate a new token in Scry for Mac')
+  const sessionId = sanitizeName(rawSessionId) || 'default'
   const headers: Record<string, string> = {
     'X-Session-Id': sessionId,
     'X-Project': project,
     'Content-Type': 'application/x-ndjson',
+    'Authorization': `Bearer ${secret}`,
   }
-  const token = await $.env.get('SCRY_INGEST_TOKEN')
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await $.http.fetch(url, { method: 'POST', headers, body: line + '\n' })
+  const body = (await seal($, pub, project, sessionId, line)) + '\n'
+  const res = await $.http.fetch(url, { method: 'POST', headers, body })
   // 402: the scry account's storage plan is full; lines stay queued and go
   // through once the user upgrades.
   if (res.status === 402) throw new Error('HTTP 402: scry storage limit reached, add storage in the Scry app or at /app')
   // 507: the server holds 50 MB that has not synced to the Scry Mac app yet.
   if (res.status === 507) throw new Error('HTTP 507: scry is waiting for your Mac to sync, open the Scry app')
   if (res.status === 413) throw new IngestTooLarge('HTTP 413: line too large for scry')
+  // 409: the account's encryption key was replaced (or not set up yet).
+  if (res.status === 409) throw new Error('HTTP 409: this token is for an old encryption key, generate a new token in Scry for Mac')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 

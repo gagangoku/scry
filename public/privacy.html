@@ -67,7 +67,7 @@
     <p class="updated">Last updated December 6, 2026</p>
 
     <div class="summary">
-      <p><strong>The short version.</strong> Your Claude Code transcripts live on your Mac and in your own Google Drive. The Scry server only holds them until your Mac has synced them, then deletes them. We keep your account details, per-session counts for billing and analytics, and nothing else about what you and Claude talked about.</p>
+      <p><strong>The short version.</strong> Your Claude Code transcripts live on your Mac and in your own Google Drive. They are end-to-end encrypted: encrypted before they leave Claude Code, with a key only your Mac holds, so the Scry server (and anyone who runs it) cannot read them. It only holds the encrypted lines until your Mac has synced them, then deletes them. We keep your account details, per-session counts for billing and analytics, and nothing else about what you and Claude talked about.</p>
     </div>
 
     <h2>Who we are</h2>
@@ -75,7 +75,7 @@
 
     <h2>What we collect</h2>
     <p><strong>Account information.</strong> When you sign in with Google we receive your Google account ID, email address, name and profile picture. We store these to identify your account, and record when the account was created and when you last signed in.</p>
-    <p><strong>Session content.</strong> If you install the Scry plugin, it sends each prompt you submit and each Claude Code response (including thinking, tool calls and their results, and the session’s working directory, git repository and branch) to the Scry server, under the project and ingest token you configure. This content can include source code, file contents, command output and anything else that appears in a Claude Code session, so think about what you point Claude Code at.</p>
+    <p><strong>Session content.</strong> If you install the Scry plugin, it sends each prompt you submit and each Claude Code response (including thinking, tool calls and their results, and the session’s working directory, git repository and branch) to the Scry server, under the project and ingest token you configure. The plugin encrypts each line before sending it, with your account’s public key (part of the ingest token); only your Scry Mac app holds the matching private key, so the server stores and forwards ciphertext it cannot decrypt. What the server can see is the project name, the session ID, the size of each line and when it arrived. This content can include source code, file contents, command output and anything else that appears in a Claude Code session, so think about what you point Claude Code at.</p>
     <p><strong>Usage and billing data.</strong> For each project we keep counts that contain no session content: which session IDs we received, when each was first and last seen, and how many lines and bytes arrived per session and per day. These power the usage charts in your account and your storage allowance.</p>
     <p><strong>Payment information.</strong> Paid storage is billed through Stripe. Stripe collects and processes your card and billing details; we only store your Stripe customer ID and the status and size of your subscription.</p>
     <p><strong>Sign-in sessions and tokens.</strong> We set one cookie, <code>scry_session</code>, to keep you signed in on the web, and issue a similar token to the Mac app, along with a short device label. Project ingest tokens are stored only as hashes. We do not use advertising or third-party tracking cookies.</p>
@@ -85,7 +85,7 @@
     <p>The Scry Mac app stores your synced sessions as files in <code>~/.jsonl-sessions</code> and builds its search index locally. It also reads the transcripts Claude Code already writes to <code>~/.claude/projects</code> so that you can search them; those transcripts are read on your Mac and are not uploaded to the Scry server. Search runs entirely on your Mac.</p>
 
     <h2>Google Drive backup</h2>
-    <p>If you turn on backup, the Mac app asks for Google’s <code>drive.appdata</code> permission. That lets Scry read and write only its own hidden app folder in your Google Drive; it cannot see any of your other Drive files. Backups go from your Mac directly to Google, not through the Scry server. The Google refresh token the app needs for this is kept on your Mac. Scry’s use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+    <p>If you turn on backup, the Mac app asks for Google’s <code>drive.appdata</code> permission. That lets Scry read and write only its own hidden app folder in your Google Drive; it cannot see any of your other Drive files. Backups are encrypted on your Mac with your account key before they are uploaded, and go from your Mac directly to Google, not through the Scry server. If you choose to keep your recovery code in Google Drive, it is stored in the same hidden app folder, so that signing in on a new Mac is enough to recover; anyone with access to your Google account could then decrypt your backups. The Scry server never sees it. The Google refresh token the app needs for this is kept on your Mac. Scry’s use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
     <h2>How we use information</h2>
     <ul>
@@ -94,7 +94,7 @@
       <li>To bill paid storage and show your usage.</li>
       <li>To keep the Service secure, fix problems and understand how it is used in aggregate.</li>
     </ul>
-    <p>We do not sell your information, use your session content for advertising, or use it to train AI models. We do not read your session content, except where you ask us to help with a problem and point us to it, or where the law requires it.</p>
+    <p>We do not sell your information, use your session content for advertising, or use it to train AI models. We cannot read your session content: it reaches us end-to-end encrypted, and we never have the key.</p>
 
     <h2>How long we keep it</h2>
     <ul>
@@ -107,7 +107,7 @@
     <p>We share information only with the service providers we need to run Scry: Google (sign-in and, at your choice, Drive backup), Stripe (payments) and our hosting provider. Each processes it on our behalf or under its own privacy terms. We may also disclose information if the law requires it, to protect the rights and safety of our users or others, or as part of a merger or sale of the Service, in which case this policy continues to apply to it.</p>
 
     <h2>Security</h2>
-    <p>Traffic to the Service is encrypted with HTTPS. Ingest tokens and sign-in tokens are stored as hashes, and each ingest token can write only to its own project. No system is perfectly secure, so treat your ingest token like a password and rotate it if you think it has leaked.</p>
+    <p>Traffic to the Service is encrypted with HTTPS, and session content is end-to-end encrypted on top of it. Your account key never leaves your Macs unencrypted: the server keeps only a copy locked with your recovery code, which we never see, so if you lose both your Macs’ copy and the recovery code, your encrypted sessions and backups cannot be recovered, by you or by us. Ingest tokens and sign-in tokens are stored as hashes, and each ingest token can write only to its own project. No system is perfectly secure, so treat your ingest token like a password and rotate it if you think it has leaked.</p>
 
     <h2>Your choices and rights</h2>
     <ul>
