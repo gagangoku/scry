@@ -136,6 +136,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /projects", s.withUser(s.handleProjects))
 	m.HandleFunc("POST /projects", s.withUser(s.handleCreateProject))
 	m.HandleFunc("POST /projects/token", s.withUser(s.handleRotateToken))
+	m.HandleFunc("POST /projects/delete", s.withUser(s.handleDeleteProject))
 	m.HandleFunc("GET /keys", s.withUser(s.handleGetKey))
 	m.HandleFunc("PUT /keys", s.withUser(s.handlePutKey))
 
@@ -577,6 +578,45 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *Us
 		return
 	}
 	writeJSON(w, 200, map[string]any{"name": body.Name, "token": token + "." + u.Key.PublicKey, "createdAt": p.CreatedAt})
+}
+
+// POST /projects/delete {name}: deletes a project. Its token stops working
+// at once, lines of it still waiting in the spool for the Mac are dropped,
+// and its analytics go; the Mac app deletes its local copy. Like creating,
+// only from the app, which holds the sessions. Metered usage is not refunded:
+// it counts what was ever accepted.
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request, u *User) {
+	if !fromApp(r) {
+		writeErr(w, 403, "delete projects in the Scry Mac app")
+		return
+	}
+	var body struct{ Name string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	s.store.mu.Lock()
+	defer s.store.mu.Unlock()
+	p := u.Projects[body.Name]
+	if p == nil {
+		writeErr(w, 404, fmt.Sprintf("no project %q", body.Name))
+		return
+	}
+	delete(u.Projects, body.Name)
+	if err := s.store.saveUserLocked(u); err != nil {
+		u.Projects[body.Name] = p
+		log.Printf("scry: deleting a project: %v", err)
+		writeErr(w, 500, "could not delete the project")
+		return
+	}
+	delete(s.store.tokens, p.TokenHash)
+	dropped, err := s.spoolDropProject(u.ID, body.Name)
+	if err != nil {
+		log.Printf("scry: dropping project %q from %s's spool: %v", body.Name, u.ID, err)
+	}
+	if err := s.store.deleteProjectAnalyticsLocked(u.ID, body.Name); err != nil {
+		log.Printf("scry: deleting analytics of project %q of %s: %v", body.Name, u.ID, err)
+	}
+	writeJSON(w, 200, map[string]any{"name": body.Name, "deleted": true, "droppedLines": dropped})
 }
 
 // ---------- ingest ----------

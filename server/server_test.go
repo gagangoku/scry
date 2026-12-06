@@ -880,3 +880,65 @@ func TestAnalytics(t *testing.T) {
 	expect(t, len(other.json["projects"].([]any)), 0, "other user")
 	expect(t, f.do("GET", "/analytics", nil, nil).status, 401, "signed out")
 }
+
+func TestDeleteProject(t *testing.T) {
+	f := newFixture(t, nil)
+	web := f.signIn("1", "a@x.com")
+	dev := f.device("1", "a@x.com")
+	work := f.newProject("1", "a@x.com", "work")
+	keep := f.newProject("1", "a@x.com", "keep")
+	// One sealed segment and the active file, each with lines of both projects
+	expect(t, f.ingest(work, "work", "s1", `{"gone":1}`).status, 200, "work 1")
+	expect(t, f.ingest(keep, "keep", "s1", `{"kept":1}`).status, 200, "keep 1")
+	r := f.do("POST", "/sync/pull", map[string]any{}, dev)
+	expect(t, len(r.json["segments"].([]any)), 1, "sealed")
+	expect(t, f.ingest(work, "work", "s2", `{"gone":2}`).status, 200, "work 2")
+	expect(t, f.ingest(keep, "keep", "s2", `{"kept":2}`).status, 200, "keep 2")
+
+	// Only the app deletes, and only its own projects
+	expect(t, f.do("POST", "/projects/delete", map[string]string{"name": "work"}, web).status, 403, "web cannot delete")
+	expect(t, f.do("POST", "/projects/delete", map[string]string{"name": "work"}, f.device("2", "b@x.com")).status, 404, "other user")
+	r = f.do("POST", "/projects/delete", map[string]string{"name": "work"}, dev)
+	expect(t, r.status, 200, "delete "+string(r.body))
+	expect(t, r.json["droppedLines"], 2, "dropped from the spool")
+	expect(t, f.do("POST", "/projects/delete", map[string]string{"name": "work"}, dev).status, 404, "already gone")
+
+	// The token no longer works; the other project's does
+	expect(t, f.ingest(work, "work", "s3", `{"x":1}`).status, 401, "deleted token")
+	expect(t, f.ingest(keep, "keep", "s3", `{"kept":3}`).status, 200, "other token")
+	projects := f.do("GET", "/projects", nil, web).list
+	expect(t, len(projects), 1, "listed")
+
+	// What reaches the Mac has none of the deleted project
+	r = f.do("POST", "/sync/pull", map[string]any{}, dev)
+	var all string
+	for _, sg := range r.json["segments"].([]any) {
+		all += string(f.do("GET", fmt.Sprintf("/sync/segment?id=%d", int64(sg.(map[string]any)["id"].(float64))), nil, dev).body)
+	}
+	if strings.Contains(all, `"project":"work"`) || strings.Count(all, `"project":"keep"`) != 3 {
+		t.Fatalf("segments after delete: %s", all)
+	}
+	// Analytics forget it too
+	a := f.do("GET", "/analytics", nil, web).json
+	expect(t, len(a["projects"].([]any)), 1, "analytics projects")
+	for _, d := range a["daily"].([]any) {
+		if d.(map[string]any)["project"] == "work" {
+			t.Fatal("daily analytics of the deleted project")
+		}
+	}
+
+	// It survives a restart, and the name can be used again
+	f.srv.Close()
+	srv2, err := NewServer(f.srv.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv2.Close()
+	ts2 := httptest.NewServer(srv2)
+	defer ts2.Close()
+	f.ts.Close()
+	f.ts = ts2
+	expect(t, f.ingest(work, "work", "s4", `{"x":1}`).status, 401, "deleted token after restart")
+	dev = f.device("1", "a@x.com")
+	expect(t, f.do("POST", "/projects", map[string]string{"name": "work"}, dev).status, 201, "recreate")
+}
