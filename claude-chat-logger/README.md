@@ -10,7 +10,7 @@ A Claude Code plugin that saves every user prompt and agent response to a JSONL 
 - `remote_session_id` is the claude.ai/code session id (`session_01...`), resolved at session start from the `claude-code-remote` MCP server in cloud sessions; it is also the scry session key, so scry files map to claude.ai/code URLs. Outside cloud sessions the local session UUID is used.
 - `repos` is the git repositories the session works on, `[{name: "owner/repo", url, branch?}]`: in cloud sessions the session's sources and working branch from the `claude-code-remote` MCP server's `get_session`, otherwise the working directory's `origin` remote and current branch. scry shows it on the session. Omitted when none is found.
 - Appends each line to `~/.claude/chat-log.jsonl`.
-- POSTs each line to the endpoint in the `SCRY_INGEST_URL` environment variable (e.g. `https://gagan.ngrok-free.app/ingest`) with the session key in `X-Session-Id` and the `SCRY_PROJECT` environment variable in `X-Project`. scry rejects lines without a project, so when `SCRY_PROJECT` is unset the plugin warns once and logs locally only. Give each Claude account its own project (e.g. `SCRY_PROJECT=work`, `SCRY_PROJECT=personal`) to keep their sessions apart in scry. When `SCRY_INGEST_URL` is unset, HTTP ingestion is off and the plugin only writes the local file. `SCRY_INGEST_TOKEN` is sent as `Authorization: Bearer <token>`: it is the token scry showed when the project was created (New project in the scry app), and only writes to that project; set it as a secret. When the endpoint is unreachable or rejects the token, the plugin warns once per session and keeps logging locally.
+- POSTs each line to the endpoint in the `SCRY_INGEST_URL` environment variable (e.g. `https://usescry.com/ingest`) with the session key in `X-Session-Id` and the `SCRY_PROJECT` environment variable in `X-Project`. scry rejects lines without a project, so when `SCRY_PROJECT` is unset the plugin warns once and logs locally only. Give each Claude account its own project (e.g. `SCRY_PROJECT=work`, `SCRY_PROJECT=personal`) to keep their sessions apart in scry. When `SCRY_INGEST_URL` is unset, HTTP ingestion is off and the plugin only writes the local file. `SCRY_INGEST_TOKEN` is sent as `Authorization: Bearer <token>`: it is the token scry showed when the project was created (New project in the scry app), and only writes to that project; set it as a secret. When the endpoint is unreachable or rejects the token, the plugin warns once per session and keeps logging locally.
 - Registers `/chat-search <text>`: case-insensitive fixed-string search over the local log, prints the last 10 matches.
 
 ## Install in Claude Code cloud environments
@@ -21,7 +21,7 @@ Cloud sessions ignore plugins enabled by a repository's `.claude/settings.json`,
 2. **Environment variables**: add
    ```
    CLAUDE_CODE_PLUGIN_DIRS=~/.claude-plugins/chat-logger
-   SCRY_INGEST_URL=https://gagan.ngrok-free.app/ingest
+   SCRY_INGEST_URL=https://usescry.com/ingest
    SCRY_PROJECT=<project created in scry, e.g. one per Claude account>
    SCRY_INGEST_TOKEN=<that project's token>
    ```
@@ -34,7 +34,7 @@ These steps are per environment. Repeat them for each environment that should lo
 ## Install locally
 
 ```bash
-claude --plugin-dir /path/to/hotwheels/claude-chat-logger
+claude --plugin-dir /path/to/scry/claude-chat-logger
 ```
 
 Or set `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`.

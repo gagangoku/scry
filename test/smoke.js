@@ -127,6 +127,10 @@ function post(port, body, headers = {}) {
   assert.strictEqual(sess.lines.length, 3);
   assert.strictEqual(sess.lines[1].data.response, 'alpha two');
   assert.strictEqual(await readSession({ dataDir, project: 'work', id: 'nope' }), null);
+  // Only lines after a given line (the UI's refresh of an open session)
+  const tail = await readSession({ dataDir, project: 'work', id: 's1', after: 2 });
+  assert.deepStrictEqual(tail.lines.map((l) => l.line), [3]);
+  assert.strictEqual(tail.totalLines, sess.totalLines);
   assert.strictEqual(list[0].webUrl, null);
 
   // Cloud sessions carry their claude.ai web chat URL: from a session_01... id,
@@ -250,7 +254,7 @@ function post(port, body, headers = {}) {
   pluginServer.close();
 
 
-  // Web UI, /search, /healthz and basic auth
+  // Web UI, /search and /healthz (the Mac app's local server: no login)
   const uiFile = path.join(tmp, 'ui.html');
   fs.writeFileSync(uiFile, '<p>scry ui</p>');
   const landingFile = path.join(tmp, 'landing.html');
@@ -259,7 +263,7 @@ function post(port, body, headers = {}) {
   fs.mkdirSync(publicDir);
   fs.writeFileSync(path.join(publicDir, 'favicon.svg'), '<svg/>');
   const uiServer = await createIngestServer({
-    dataDir, port: 0, uiFile, landingFile, publicDir, searchDirs: [dataDir], uiUser: 'u', uiPass: 'p', localProjects,
+    dataDir, port: 0, uiFile, landingFile, publicDir, searchDirs: [dataDir], localProjects,
     buildInfo: { version: '9.9.9', build: '42' },
   });
   const uiPort = uiServer.address().port;
@@ -270,7 +274,6 @@ function post(port, body, headers = {}) {
       r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, data }));
     }).on('error', reject);
   });
-  const basic = (u, p) => ({ authorization: 'Basic ' + Buffer.from(`${u}:${p}`).toString('base64') });
 
   assert.strictEqual((await get('/healthz')).status, 200);
   // /version names the build, without auth
@@ -282,7 +285,7 @@ function post(port, body, headers = {}) {
   const bi = loadBuildInfo();
   assert.strictEqual(bi.version, require('../package.json').version);
   assert.strictEqual(bi.build, fs.existsSync(path.join(__dirname, '..', 'build-info.json')) ? bi.build : 'dev');
-  // The landing page and favicons are public; the sessions viewer at /app is not
+  // The landing page, favicons and the sessions viewer
   let r = await get('/');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.data, '<p>scry landing</p>');
@@ -292,29 +295,25 @@ function post(port, body, headers = {}) {
   assert.strictEqual((await get('/favicon.ico')).status, 404);
   assert.strictEqual((await get('/app/')).headers.location, '/app');
   r = await get('/app');
-  assert.strictEqual(r.status, 401);
-  assert.match(r.headers['www-authenticate'], /^Basic/);
-  assert.strictEqual((await get('/search?q=alpha', basic('u', 'wrong'))).status, 401);
-  r = await get('/app', basic('u', 'p'));
   assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers['www-authenticate'], undefined, 'never a password prompt');
   assert.strictEqual(r.data, '<p>scry ui</p>');
-  r = await get('/search?q=alpha', basic('u', 'p'));
+  r = await get('/search?q=alpha');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(JSON.parse(r.data).length, 4);
-  r = await get('/search?q=alpha&project=work', basic('u', 'p'));
+  r = await get('/search?q=alpha&project=work');
   assert.strictEqual(JSON.parse(r.data).length, 3);
-  r = await get('/search?q=alpha&project=', basic('u', 'p'));
+  r = await get('/search?q=alpha&project=');
   assert.strictEqual(JSON.parse(r.data).length, 1);
-  assert.strictEqual((await get('/projects')).status, 401);
-  r = await get('/projects', basic('u', 'p'));
+  r = await get('/projects');
   assert.deepStrictEqual(JSON.parse(r.data).map((x) => x.name), ['personal', 'work', '', 'claude-code-local']);
-  r = await get('/sessions?project=claude-code-local', basic('u', 'p'));
+  r = await get('/sessions?project=claude-code-local');
   assert.deepStrictEqual(JSON.parse(r.data).map((x) => x.id), ['abc']);
-  r = await get('/session?project=claude-code-local&id=abc', basic('u', 'p'));
+  r = await get('/session?project=claude-code-local&id=abc');
   assert.strictEqual(JSON.parse(r.data).lines.length, 2);
-  r = await get('/search?q=delta&project=claude-code-local', basic('u', 'p'));
+  r = await get('/search?q=delta&project=claude-code-local');
   assert.strictEqual(JSON.parse(r.data).filter((h) => h.session === 'abc').length, 1);
-  r = await get('/search?q=delta', basic('u', 'p'));
+  r = await get('/search?q=delta');
   assert.strictEqual(JSON.parse(r.data).length, 2);
   // Creating a project and rotating its token over HTTP
   const send = (p, body, headers = {}) => new Promise((resolve, reject) => {
@@ -327,28 +326,27 @@ function post(port, body, headers = {}) {
     q.end(body);
   });
   const json = { 'content-type': 'application/json' };
-  assert.strictEqual((await send('/projects', '{"name":"team"}', json)).status, 401);
-  assert.strictEqual((await send('/projects', 'name=team', { ...basic('u', 'p'), 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
-  r = await send('/projects', '{"name":"team"}', { ...basic('u', 'p'), ...json });
+  assert.strictEqual((await send('/projects', 'name=team', { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
+  r = await send('/projects', '{"name":"team"}', json);
   assert.strictEqual(r.status, 201);
   const team = JSON.parse(r.data);
   assert.strictEqual(team.name, 'team');
   assert.strictEqual(projectForToken(dataDir, team.token), 'team');
-  assert.strictEqual((await send('/projects', '{"name":"team"}', { ...basic('u', 'p'), ...json })).status, 409);
-  r = await send('/projects/token', '{"name":"team"}', { ...basic('u', 'p'), ...json });
+  assert.strictEqual((await send('/projects', '{"name":"team"}', json)).status, 409);
+  r = await send('/projects/token', '{"name":"team"}', json);
   assert.strictEqual(r.status, 200);
   assert.strictEqual(projectForToken(dataDir, team.token), null);
   assert.strictEqual(projectForToken(dataDir, JSON.parse(r.data).token), 'team');
-  assert.strictEqual((await send('/projects/token', '{"name":"ghost"}', { ...basic('u', 'p'), ...json })).status, 404);
-  r = await get('/sessions', basic('u', 'p'));
+  assert.strictEqual((await send('/projects/token', '{"name":"ghost"}', json)).status, 404);
+  r = await get('/sessions');
   assert.strictEqual(JSON.parse(r.data).length, 4);
-  r = await get('/sessions?project=personal', basic('u', 'p'));
+  r = await get('/sessions?project=personal');
   assert.deepStrictEqual(JSON.parse(r.data).map((x) => x.id), ['s2']);
-  r = await get('/session?project=work&id=s1', basic('u', 'p'));
+  r = await get('/session?project=work&id=s1');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(JSON.parse(r.data).lines.length, 3);
-  assert.strictEqual((await get('/session?project=work&id=missing', basic('u', 'p'))).status, 404);
-  assert.strictEqual((await get('/session?project=..&id=s1', basic('u', 'p'))).status, 404);
+  assert.strictEqual((await get('/session?project=work&id=missing')).status, 404);
+  assert.strictEqual((await get('/session?project=..&id=s1')).status, 404);
   uiServer.close();
 
   // Without a landing page, / sends you to the app

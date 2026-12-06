@@ -8,6 +8,13 @@
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0f1115" />
+  <script>
+    // Appearance (system, light, dark) before the first paint, so there is no flash.
+    try {
+      const t = localStorage.getItem('scry.theme');
+      if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    } catch (_) { /* no storage */ }
+  </script>
   <style>
     :root {
       --bg: #0f1115;
@@ -29,10 +36,14 @@
       --ok: #4fc08d;
       --mark: rgba(255, 213, 79, .28);
       --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.18);
+      --bar: #6d8cff;
+      --grid: #262b36;
       color-scheme: dark;
     }
+    /* Light tokens: when the system is light (unless Appearance is Dark), or
+       when Appearance is Light. Dark is the default above. */
     @media (prefers-color-scheme: light) {
-      :root {
+      :root:not([data-theme="dark"]) {
         --bg: #f6f7fb;
         --panel: #ffffff;
         --panel-2: #f1f3f8;
@@ -47,7 +58,27 @@
         --mark: rgba(255, 196, 0, .35);
         --shadow: 0 1px 2px rgba(20,30,60,.06), 0 4px 16px rgba(20,30,60,.06);
         color-scheme: light;
+      
+        --bar: #4f6fe8; --grid: #e2e5ee;
       }
+    }
+    :root[data-theme="light"] {
+        --bg: #f6f7fb;
+        --panel: #ffffff;
+        --panel-2: #f1f3f8;
+        --hover: #eef0f6;
+        --active: #e4e8f5;
+        --border: #e2e5ee;
+        --text: #1b1f2a;
+        --muted: #636b7e;
+        --faint: #9aa1b2;
+        --agent-bubble: #ffffff;
+        --code-bg: #f3f4f8;
+        --mark: rgba(255, 196, 0, .35);
+        --shadow: 0 1px 2px rgba(20,30,60,.06), 0 4px 16px rgba(20,30,60,.06);
+        color-scheme: light;
+      
+        --bar: #4f6fe8; --grid: #e2e5ee;
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
@@ -245,7 +276,120 @@
     .dlg pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: none; border: 0; padding: 0; flex: 1; }
     .notice { font-size: 12.5px; color: var(--warn); background: rgba(240,163,94,.1); border-radius: 8px; padding: 8px 10px; }
 
+    /* Refresh (every 5 seconds): a fixed-size icon, spinning while it works,
+       so nothing around it moves. */
+    .refresh-status {
+      display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; padding: 0;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); cursor: pointer;
+    }
+    .refresh-status:hover { background: var(--hover); color: var(--text); }
+    .refresh-status svg { transform-origin: 50% 50%; }
+    /* One full turn is half a second; a refresh always ends on a whole turn. */
+    .refresh-status.refreshing svg { animation: spin .5s linear infinite; }
+    .refresh-status.error { color: #ff6b6b; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    /* Menu */
+    .menu-wrap { position: relative; }
+    .menu-btn { padding: 6px 8px; }
+    .menu {
+      position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 220px; padding: 6px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.35);
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .menu-item {
+      display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
+      border: 0; background: none; cursor: pointer; color: var(--text);
+    }
+    .menu-item svg { color: var(--muted); flex: none; }
+    .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
+    .menu-group { padding: 6px 10px 8px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 4px 0; }
+    .menu-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; }
+    .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
+    .seg button { flex: 1; border: 0; background: none; padding: 5px 6px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+    .seg button[aria-pressed="true"] { background: var(--active); color: var(--text); font-weight: 550; }
+    /* Analytics */
+    .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+    .tile .k { font-size: 12px; color: var(--muted); }
+    .tile .v { font-size: 20px; font-weight: 650; margin-top: 2px; }
+    .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
+    .chart-head b { color: var(--text); font-weight: 600; font-size: 13px; }
+    .chart { position: relative; height: 140px; display: grid; grid-template-columns: 52px 1fr; gap: 6px; }
+    .chart .yaxis { position: relative; font-size: 11px; color: var(--muted); }
+    .chart .yaxis span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap; }
+    .chart .plot { position: relative; border-bottom: 1px solid var(--muted); }
+    .chart .gridline { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+    .chart .bars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px; }
+    .chart .slot { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; }
+    .chart .slot i { display: block; width: 100%; background: var(--bar); border-radius: 4px 4px 0 0; }
+    .chart .slot:hover i, .chart .slot:focus i { filter: brightness(1.15); }
+    .chart .slot:focus { outline: none; }
+    .xaxis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding-left: 58px; }
+    .tip { position: absolute; pointer-events: none; z-index: 5; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      box-shadow: var(--shadow); padding: 8px 10px; font-size: 12px; white-space: nowrap; }
+    .tip b { display: block; margin-bottom: 2px; }
+    .tip div { color: var(--muted); }
+    table.data { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    table.data th, table.data td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    table.data th { color: var(--muted); font-weight: 550; }
+    table.data .num { text-align: right; }
+    dialog.wide { width: min(780px, calc(100vw - 32px)); }
+    .about-head { display: flex; gap: 14px; align-items: center; }
+    .about-head .orb-lg { width: 48px; height: 48px; border-radius: 50%; flex: none;
+      background: radial-gradient(circle at 35% 30%, #c9d4ff, var(--accent) 45%, var(--accent-2) 100%); box-shadow: 0 0 24px rgba(109,140,255,.45); }
+    .about-head h2 { margin: 0; }
+
+    /* Cloud account: sync, storage, backup (desktop app) */
+    .usage {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 6px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel-2); cursor: pointer; color: var(--muted); font-size: 12px; white-space: nowrap;
+    }
+    .usage:hover { background: var(--hover); color: var(--text); }
+    .usage.signin { padding: 6px 12px; background: var(--accent); color: #fff; border-color: transparent; font-weight: 550; }
+    .who { width: 22px; height: 22px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--active); color: var(--text); font-weight: 650; font-size: 11px; object-fit: cover; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+    .dot.syncing { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+    .dot.error, .dot.signed-out { background: #ff6b6b; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .meter { display: inline-block; width: 64px; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; flex: none; }
+    .meter > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+    .meter.warn > i { background: var(--warn); }
+    .meter.full > i { background: #ff6b6b; }
+    .meter.big { width: 100%; height: 8px; }
+    .acct-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .acct-sec h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+    .kv b { color: var(--text); font-weight: 550; text-align: right; }
+    .acct-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .acct-row input[type=number] { width: 72px; }
+    .banner {
+      flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 16px; font-size: 13px;
+      background: rgba(240,163,94,.12); color: var(--warn); border-bottom: 1px solid var(--border);
+    }
+    .banner.full { background: rgba(255,107,107,.12); color: #ff8a8a; }
+    .banner .primary { padding: 4px 12px; }
+    .banner.update { background: rgba(109,140,255,.12); color: var(--accent); }
+    .banner .later { background: none; border: 0; color: inherit; opacity: .8; cursor: pointer; text-decoration: underline; padding: 4px; }
+    /* A required update: covers the app; nothing else can be used. */
+    #update-required {
+      position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px;
+      background: radial-gradient(1200px 600px at 50% -10%, rgba(109,140,255,.18), transparent 60%), var(--bg);
+    }
+    .update-card {
+      width: min(440px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);
+      padding: 28px; display: flex; flex-direction: column; gap: 12px; text-align: center; align-items: center;
+    }
+    .update-card .big-orb { border-radius: 50%; background: radial-gradient(circle at 35% 30%, #c9d4ff, var(--accent) 45%, var(--accent-2) 100%); box-shadow: 0 0 40px rgba(109,140,255,.45); }
+    .update-card h1 { margin: 0; font-size: 19px; }
+    .update-card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .update-card .notes { white-space: pre-wrap; text-align: left; width: 100%; font-size: 13px; color: var(--text);
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .update-card .acct-row { justify-content: center; margin-top: 6px; }
+
     @media (max-width: 760px) {
+      .usage .usage-text { display: none; }
+      .tiles { grid-template-columns: 1fr 1fr; }
       header { flex-wrap: wrap; }
       .search { order: 3; flex-basis: 100%; max-width: none; }
       .hide-sm { display: none; }
@@ -277,12 +421,33 @@
       <kbd class="hide-sm">/</kbd>
     </label>
     <div class="spacer"></div>
-    <span class="build mono hide-sm" id="build" hidden></span>
-    <button class="icon-btn" id="refresh" title="Refresh">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
-      <span class="hide-sm">Refresh</span>
+    <button class="usage" id="account" hidden></button>
+    <button class="refresh-status" id="refresh" type="button" title="Refreshes every 5 seconds. Click to refresh now." aria-label="Refresh">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
     </button>
+    <div class="menu-wrap">
+      <button class="icon-btn menu-btn" id="menu-btn" type="button" title="Menu" aria-haspopup="menu" aria-expanded="false" aria-label="Menu">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button class="menu-item" type="button" role="menuitem" id="menu-analytics">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Analytics</button>
+        <div class="menu-group" role="group" aria-label="Appearance">
+          <div class="menu-label">Appearance</div>
+          <div class="seg" id="theme-seg">
+            <button type="button" data-theme-choice="system">System</button>
+            <button type="button" data-theme-choice="light">Light</button>
+            <button type="button" data-theme-choice="dark">Dark</button>
+          </div>
+        </div>
+        <button class="menu-item" type="button" role="menuitem" id="menu-about">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>About Scry</button>
+      </div>
+    </div>
   </header>
+  <div class="banner update" id="update-banner" hidden></div>
+  <div class="banner" id="banner" hidden></div>
+  <div id="update-required" hidden></div>
 
   <main>
     <aside>
@@ -297,8 +462,8 @@
   <dialog id="dlg"></dialog>
 
   <script>
-    // The UI always talks HTTP to the server that served it: server.js, or the
-    // Electron app's own local server (main.js loads this page from it).
+    // The UI always talks HTTP to the Mac app's own local server (main.js
+    // loads this page from it; lib/core.js serves it).
     // `project` null means every project; '' means legacy files with no project.
     const getJson = async (p) => {
       const res = await fetch(p);
@@ -314,12 +479,23 @@
       return data;
     };
     // createProject / rotateToken answer { name, token, createdAt } or { error }.
+    // In the desktop app, projects and tokens live on the scry server
+    // (https://usescry.com): Claude sessions in the cloud cannot reach this
+    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
+    // Elsewhere (a self-hosted node server) they are local ingest projects.
+    async function viaCloud(cloudPath, localPath, body) {
+      if (!cloud) return postJson(localPath, body);
+      if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
+      if (!cloud.signedIn) await signIn();
+      if (cloudOn()) return postJson(cloudPath, body);
+      return { error: 'Sign in to Scry first: projects and tokens are created on the scry server.' };
+    }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => postJson('projects', { name }),
-      rotateToken: (name) => postJson('projects/token', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
       sessions: (project) => getJson('sessions?' + projParam(project)),
-      session: (project, id) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}`),
+      session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
     };
 
@@ -448,6 +624,20 @@
     let projectsInfo = [];
     async function loadProjects(select) {
       try { projectsInfo = await scry.projects(); } catch (_) { /* keep previous */ }
+      // Server projects: listed (with their tokens) even before any session synced.
+      if (cloudOn()) {
+        try {
+          const remote = await postJson('cloud/projects', {});
+          if (Array.isArray(remote)) {
+            for (const r of remote) {
+              const localInfo = projectsInfo.find((p) => p.name === r.name);
+              if (localInfo) Object.assign(localInfo, { hasToken: r.hasToken, createdAt: r.createdAt, tokenCreatedAt: r.tokenCreatedAt, cloud: true });
+              else projectsInfo.push({ ...r, local: false, cloud: true });
+            }
+            projectsInfo.sort((x, y) => (x.local - y.local) || (x.name === '') - (y.name === '') || x.name.localeCompare(y.name));
+          }
+        } catch (_) { /* offline */ }
+      }
       const saved = store.get('scry.project');
       const prev = select || projectSel.value || saved || ALL;
       projectSel.innerHTML = '';
@@ -467,7 +657,8 @@
 
     // ---------- project dialog ----------
     const dlg = $('dlg');
-    const ingestUrl = new URL('ingest', location.href).href;
+    const localIngestUrl = new URL('ingest', location.href).href;
+    const ingestUrlFor = () => (cloudOn() ? `${cloud.serverUrl}/ingest` : localIngestUrl);
 
     async function copyButton(text, label = 'Copy') {
       const b = el('button', {
@@ -481,13 +672,14 @@
     }
 
     function openDialog(...children) {
+      delete dlg.dataset.kind;
       dlg.innerHTML = '';
       dlg.append(el('div', { className: 'dlg' }, ...children));
       if (!dlg.open) dlg.showModal();
     }
 
     async function showToken({ name, token }, fresh) {
-      const env = `SCRY_PROJECT=${name}\nSCRY_INGEST_URL=${ingestUrl}\nSCRY_INGEST_TOKEN=${token}`;
+      const env = `SCRY_PROJECT=${name}\nSCRY_INGEST_URL=${ingestUrlFor()}\nSCRY_INGEST_TOKEN=${token}`;
       openDialog(
         el('h2', {}, fresh ? `Project “${name}” created` : `New token for “${name}”`),
         el('div', { className: 'notice' }, 'Copy this token now. scry stores only a hash of it and cannot show it again.'),
@@ -565,14 +757,21 @@
     }
 
     // ---------- session list ----------
-    async function loadSessions() {
+    // Re-renders only when the list changed, so the 5-second refresh does
+    // not disturb hover or scroll. Throws on failure (for the status).
+    let sessionsSig = '';
+    async function loadSessions({ quiet = false } = {}) {
       try {
         sessions = await scry.sessions(selectedProject());
       } catch (err) {
+        if (quiet) throw err;
         listEl.innerHTML = '';
         listEl.append(el('div', { className: 'placeholder' }, `Could not load sessions: ${err.message}`));
         return;
       }
+      const sig = JSON.stringify(sessions.map((x) => [x.project, x.id, x.updatedAt, x.title]));
+      if (quiet && sig === sessionsSig) return;
+      sessionsSig = sig;
       renderList();
     }
 
@@ -630,6 +829,252 @@
       }
     }
 
+    // ---------- cloud: account, sync, storage, backup ----------
+    // GET /cloud/status, only in the desktop app (null elsewhere).
+    let cloud = null;
+    const cloudOn = () => Boolean(cloud && cloud.signedIn);
+    function fmtBytes(n) {
+      if (n === null || n === undefined) return 'Unlimited';
+      const f = (x, u) => `${x.toFixed(x >= 10 ? 0 : 1).replace(/\.0$/, '')} ${u}`;
+      if (n >= 1024 ** 3) return f(n / 1024 ** 3, 'GB');
+      if (n >= 1024 ** 2) return f(n / 1024 ** 2, 'MB');
+      return `${Math.ceil(n / 1024)} KB`;
+    }
+    const pct = (used, limit) => (limit ? Math.min(100, (used / limit) * 100) : 0);
+    function meter(used, limit, big) {
+      const p = pct(used, limit);
+      return el('span', { className: 'meter' + (big ? ' big' : '') + (p >= 100 ? ' full' : p >= 80 ? ' warn' : '') },
+        el('i', { style: `width:${Math.max(p, used ? 2 : 0)}%` }));
+    }
+    function avatar(a) {
+      if (a.picture) return el('img', { className: 'who', src: a.picture, alt: '', referrerPolicy: 'no-referrer' });
+      return el('span', { className: 'who' }, (a.name || a.email || '?').trim()[0].toUpperCase());
+    }
+    const syncLabel = (s) => ({
+      idle: s.lastSyncAt ? `Up to date · ${fmtRel(s.lastSyncAt)}` : 'Waiting for the first sync',
+      syncing: 'Syncing…',
+      error: `Sync failed, retrying: ${s.error}`,
+      'signed-out': 'Signed out by the server: sign in again',
+      'update-required': 'Paused: this version of Scry needs an update',
+    }[s.state] || s.state);
+
+    // rerender: refresh an open account dialog too (after an action, not on
+    // the timer, which would reset what the user is typing).
+    async function loadCloud(rerender = false) {
+      try {
+        const res = await fetch('cloud/status');
+        cloud = res.ok ? await res.json() : null;
+      } catch (_) { cloud = null; }
+      renderCloud();
+      if (rerender && dlg.open && dlg.dataset.kind === 'account') accountDialog();
+    }
+
+    async function cloudAction(name, body = {}) {
+      return postJson(`cloud/${name}`, body);
+    }
+
+    async function signIn() {
+      const r = await cloudAction('signin');
+      if (r.error) { alert(`Sign-in failed: ${r.error}`); return; }
+      cloud = r;
+      renderCloud();
+      await loadProjects();
+      await loadSessions();
+      route();
+    }
+
+    // The server's update policy (cloud.update): required blocks the app,
+    // available shows a banner until dismissed for that version.
+    function renderUpdate() {
+      const u = cloud && cloud.update;
+      const block = $('update-required');
+      const banner = $('update-banner');
+      if (!u) { block.hidden = true; banner.hidden = true; return; }
+      if (u.required) {
+        const err = el('div', { className: 'error' });
+        block.replaceChildren(el('div', { className: 'update-card' },
+          el('div', { className: 'big-orb', style: 'width:52px;height:52px;margin:0' }),
+          el('h1', {}, 'Update required'),
+          el('p', {}, `This version of Scry (${u.current}) is no longer supported. Install Scry ${u.latest || u.minimum} to keep syncing your sessions. Your sessions on this Mac are safe.`),
+          u.notes ? el('div', { className: 'notes' }, u.notes) : null,
+          el('div', { className: 'acct-row' },
+            el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('download-update') }, 'Download update'),
+            el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
+              const r = await cloudAction('check-update');
+              if (r.error) err.textContent = r.error;
+              await loadCloud();
+            } }, 'Check again')),
+          el('p', { style: 'font-size:12px' }, 'Open the downloaded DMG, drag Scry into Applications and replace the old one, then reopen Scry.'),
+          err,
+        ));
+        block.hidden = false;
+        if (dlg.open) dlg.close();
+      } else {
+        block.hidden = true;
+      }
+      const dismissed = store.get('scry.update.dismissed');
+      if (!u.required && u.available && dismissed !== u.latest) {
+        banner.replaceChildren(
+          el('span', {}, `Scry ${u.latest} is available (you have ${u.current}).${u.notes ? ' ' + u.notes.split('\n')[0] : ''}`),
+          el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('download-update') }, 'Update'),
+          el('button', { className: 'later', type: 'button', onclick: () => { store.set('scry.update.dismissed', u.latest); renderUpdate(); } }, 'Later'),
+        );
+        banner.hidden = false;
+      } else {
+        banner.hidden = true;
+      }
+    }
+
+    function renderCloud() {
+      renderUpdate();
+      const b = $('account');
+      const banner = $('banner');
+      banner.hidden = true;
+      if (!cloud) { b.hidden = true; return; }
+      b.hidden = false;
+      b.innerHTML = '';
+      if (!cloud.configured) {
+        b.className = 'usage signin';
+        b.append('Sign-in unavailable');
+        b.title = 'This build of Scry has no Google sign-in configured, so it cannot sync or create projects on the scry server. Download the latest Scry from usescry.com.';
+        b.onclick = aboutDialog;
+        return;
+      }
+      if (!cloud.signedIn) {
+        b.className = 'usage signin';
+        b.append(cloud.needsSignIn ? 'Sign in again' : 'Sign in to sync');
+        b.title = 'Sign in with Google to sync sessions from the scry server and back them up to Google Drive';
+        b.onclick = signIn;
+        return;
+      }
+      b.className = 'usage';
+      b.onclick = accountDialog;
+      const me = cloud.me || {};
+      b.append(avatar(cloud.account), el('span', { className: 'dot ' + cloud.sync.state }));
+      if (me.allowanceBytes) b.append(meter(me.usedBytes, me.allowanceBytes));
+      b.append(el('span', { className: 'usage-text' }, me.allowanceBytes ? `${fmtBytes(me.usedBytes)} / ${fmtBytes(me.allowanceBytes)}` : cloud.account.email));
+      b.title = `${cloud.account.email}\n${syncLabel(cloud.sync)}`;
+
+      let msg = null;
+      let full = false;
+      if (me.allowanceBytes && me.usedBytes >= me.allowanceBytes) {
+        full = true;
+        msg = `Storage full (${fmtBytes(me.usedBytes)} of ${fmtBytes(me.allowanceBytes)}): new sessions are refused until you add storage.`;
+      } else if (me.allowanceBytes && pct(me.usedBytes, me.allowanceBytes) >= 80) {
+        msg = `You have used ${Math.floor(pct(me.usedBytes, me.allowanceBytes))}% of your ${fmtBytes(me.allowanceBytes)}.`;
+      } else if (cloud.sync.state === 'error') {
+        msg = syncLabel(cloud.sync);
+      }
+      if (msg) {
+        banner.className = 'banner' + (full ? ' full' : '');
+        banner.replaceChildren(el('span', {}, msg), el('button', { className: 'primary', type: 'button', onclick: accountDialog }, full ? 'Add storage' : 'Details'));
+        banner.hidden = false;
+      }
+    }
+
+    // The last action's error, shown when the dialog re-renders.
+    let accountError = '';
+    function accountDialog() {
+      if (!cloudOn()) return;
+      const me = cloud.me || {};
+      const p = me.pricing || { pricePerGbMonthUsd: 10 };
+      const sub = me.subscription && me.subscribedGB ? me.subscription : null;
+      const err = el('div', { className: 'error' }, accountError);
+      accountError = '';
+      const busy = (btn, fn) => async () => {
+        btn.disabled = true;
+        const r = await fn();
+        btn.disabled = false;
+        accountError = (r && r.error) || '';
+        await loadCloud(true);
+        return r;
+      };
+
+      const gbOf = () => Math.max(1, Math.min(1000, Number(gb.value) || 1));
+      const gb = el('input', { type: 'number', min: 1, max: 1000, value: sub ? sub.gb : 1 });
+      const buy = el('button', { className: 'primary', type: 'button' });
+      const price = () => {
+        buy.textContent = `${sub ? 'Change to' : 'Subscribe to'} ${gbOf()} GB · $${gbOf() * p.pricePerGbMonthUsd}/month`;
+        buy.disabled = Boolean(sub && gbOf() === sub.gb);
+      };
+      gb.oninput = price;
+      price();
+      buy.onclick = async () => {
+        if (sub && !confirm(`Change your subscription to ${gbOf()} GB ($${gbOf() * p.pricePerGbMonthUsd}/month)? The difference is prorated on your next invoice.`)) return;
+        await busy(buy, () => cloudAction('storage', { gb: gbOf() }))();
+      };
+      const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+      const syncBtn = el('button', { className: 'icon-btn', type: 'button' }, 'Sync now');
+      syncBtn.onclick = busy(syncBtn, () => cloudAction('sync'));
+      const backupBtn = el('button', { className: 'icon-btn', type: 'button' }, 'Back up now');
+      backupBtn.onclick = busy(backupBtn, async () => {
+        backupBtn.textContent = 'Backing up…';
+        const r = await cloudAction('backup');
+        backupBtn.textContent = 'Back up now';
+        return r;
+      });
+      const restoreBtn = el('button', { className: 'icon-btn', type: 'button' }, 'Restore');
+      restoreBtn.onclick = async () => {
+        if (!confirm('Restore sessions from your Google Drive backup? Sessions missing on this Mac come back; newer local copies are kept.')) return;
+        const r = await busy(restoreBtn, () => cloudAction('restore'))();
+        if (r && r.result) {
+          alert(`Restored ${r.result.restored} sessions (${r.result.kept} already up to date).`);
+          await loadProjects();
+          await loadSessions();
+        }
+      };
+      const freq = el('select', { onchange: () => cloudAction('settings', { backupFrequency: freq.value }).then(() => loadCloud()) },
+        ['daily', 'weekly', 'off'].map((f) => el('option', { value: f, selected: cloud.backup.frequency === f }, f === 'off' ? 'Off' : f[0].toUpperCase() + f.slice(1))));
+      const bk = cloud.backup;
+
+      openDialog(
+        el('div', { style: 'display:flex;gap:12px;align-items:center' }, avatar(cloud.account),
+          el('div', {}, el('h2', {}, cloud.account.name || cloud.account.email), el('p', {}, cloud.account.email))),
+        el('div', { className: 'acct-sec' },
+          el('h3', {}, 'Storage'),
+          el('div', { className: 'kv' }, el('span', {}, 'Synced'), el('b', { className: 'mono' }, `${fmtBytes(me.usedBytes)} of ${fmtBytes(me.allowanceBytes)}`)),
+          me.allowanceBytes ? meter(me.usedBytes, me.allowanceBytes, true) : null,
+          el('p', {}, me.admin
+            ? 'Admins are not metered.'
+            : `The first ${fmtBytes(me.freeBytes)} are free. More storage is $${p.pricePerGbMonthUsd} per GB per month.`),
+          sub ? el('div', { className: 'kv' }, el('span', {}, 'Subscription'),
+            el('b', {}, `${sub.gb} GB · $${sub.gb * p.pricePerGbMonthUsd}/month` + (sub.currentPeriodEnd ? ` · ${sub.cancelAtPeriodEnd ? 'ends' : 'renews'} ${fmtDay(sub.currentPeriodEnd)}` : '') + (sub.status === 'past_due' ? ' · payment failed' : ''))) : null,
+          me.admin || !me.billing ? null : el('div', { className: 'acct-row' }, gb, el('span', { style: 'color:var(--muted)' }, 'GB'), buy),
+        ),
+        el('div', { className: 'acct-sec' },
+          el('h3', {}, 'Sync'),
+          el('div', { className: 'kv' }, el('span', {}, 'Status'), el('b', {}, syncLabel(cloud.sync))),
+          el('div', { className: 'kv' }, el('span', {}, 'Waiting on the server'), el('b', { className: 'mono' }, `${fmtBytes(me.pendingBytes || 0)} of ${fmtBytes(me.pendingLimitBytes)}`)),
+          el('p', {}, 'New sessions reach the server, sync here within seconds, and are then deleted from the server. Scry keeps syncing while it runs, also with the window closed.'),
+          el('div', { className: 'acct-row' }, syncBtn),
+        ),
+        el('div', { className: 'acct-sec' },
+          el('h3', {}, 'Google Drive backup'),
+          el('div', { className: 'kv' }, el('span', {}, 'Last backup'),
+            el('b', {}, bk.running ? `${bk.running === 'restore' ? 'Restoring' : 'Backing up'}…` : bk.lastBackupAt ? `${fmtRel(bk.lastBackupAt)} · ${fmtBytes(bk.lastBackupBytes)}` : 'Never')),
+          bk.error ? el('div', { className: 'error' }, bk.error) : null,
+          el('div', { className: 'kv' }, el('span', {}, 'Back up automatically'), el('div', { className: 'select-wrap' }, freq)),
+          el('p', {}, 'Backups go to a hidden app folder in your own Google Drive and count toward your Drive storage. Each backup replaces the last one.'),
+          el('div', { className: 'acct-row' }, backupBtn, restoreBtn),
+        ),
+        err,
+        el('div', { className: 'actions' },
+          me.subscription ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('portal') }, 'Billing') : null,
+          el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('open-account') }, 'Manage on the web'),
+          el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
+            if (!confirm('Sign out? Sync and backups stop; sessions already on this Mac stay.')) return;
+            await cloudAction('signout');
+            dlg.close();
+            await loadCloud();
+            await loadProjects();
+          } }, 'Sign out'),
+          el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Done'),
+        ),
+      );
+      dlg.dataset.kind = 'account';
+    }
+
     // ---------- routing ----------
     function setHash(params) {
       const h = new URLSearchParams(params).toString();
@@ -644,6 +1089,7 @@
         showSearch(h.get('q'));
       } else {
         current = null;
+        openView = null;
         document.body.classList.remove('viewing');
         renderList();
         showEmpty();
@@ -660,6 +1106,9 @@
         el('div', { className: 'big-orb' }),
         el('h3', {}, 'Pick a session'),
         el('p', {}, 'Choose a session on the left to read its full log, or search across transcripts above. Use the project menu to switch between accounts.'),
+        cloud && cloud.configured && !cloud.signedIn
+          ? el('button', { className: 'primary', type: 'button', style: 'margin-top:8px', onclick: signIn }, 'Sign in with Google to sync your sessions')
+          : null,
       ));
     }
 
@@ -783,7 +1232,40 @@
     }
 
     let loadSeq = 0;
+    // The open session, for incremental refresh (null when none is open).
+    let openView = null;
+
+    // Appends lines written since the open session was shown. Stays at the
+    // bottom if the reader was there; otherwise leaves the scroll alone.
+    async function refreshOpenSession() {
+      const v = openView;
+      if (!v || !current || current.id !== v.id || current.project !== v.project || !document.body.contains(v.thread)) return;
+      const s = await scry.session(v.project, v.id, v.lastLine);
+      if (openView !== v || !s) return;
+      if ((s.totalLines || 0) < v.lastLine) { route(); return; } // rewritten: show it afresh
+      if (!s.lines.length) return;
+      const atBottom = v.scroller.scrollHeight - v.scroller.scrollTop - v.scroller.clientHeight < 80;
+      const empty = document.getElementById('empty-session');
+      if (empty) empty.remove();
+      for (const entry of s.lines) {
+        const ts = entry.data && (entry.data.ts || entry.data.timestamp);
+        if (ts && !Number.isNaN(Date.parse(ts))) {
+          const day = fmtDay(ts);
+          if (day !== v.lastDay) { v.thread.append(el('div', { className: 'day' }, day)); v.lastDay = day; }
+        }
+        const node = renderLine(entry);
+        if (node) v.thread.append(node);
+      }
+      v.count += s.lines.length;
+      v.lastLine = s.totalLines;
+      v.countEl.textContent = `${v.count} entries`;
+      v.updatedEl.replaceChildren('Updated ', fmtRel(s.updatedAt));
+      v.updatedEl.title = fmtFull(s.updatedAt);
+      if (atBottom) v.scroller.scrollTop = v.scroller.scrollHeight;
+    }
+
     async function showSession(project, id, highlightLine) {
+      openView = null;
       current = { project, id };
       document.body.classList.add('viewing');
       renderList();
@@ -819,6 +1301,8 @@
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
         title: 'Open this session’s chat on claude.ai',
       }, 'Open in Claude ↗') : null;
+      const updatedEl = el('span', { title: fmtFull(s.updatedAt) }, 'Updated ', fmtRel(s.updatedAt));
+      const countEl = el('span', {}, `${s.lines.length} entries`);
       content.append(el('div', { className: 'chat-head' },
         backBtn,
         el('div', { className: 'info' },
@@ -828,8 +1312,8 @@
             ...(s.repos || []).map((r) => repoChip(r, true)),
             el('span', { className: 'mono' }, s.id),
             el('span', { title: fmtFull(s.createdAt) }, 'Created ', fmtFull(s.createdAt)),
-            el('span', { title: fmtFull(s.updatedAt) }, 'Updated ', fmtRel(s.updatedAt)),
-            el('span', {}, `${s.lines.length} entries`),
+            updatedEl,
+            countEl,
           ),
         ),
         webBtn,
@@ -847,9 +1331,11 @@
         const node = renderLine(entry);
         if (node) thread.append(node);
       }
-      if (!s.lines.length) thread.append(el('div', { className: 'placeholder' }, 'This session is empty.'));
+      if (!s.lines.length) thread.append(el('div', { className: 'placeholder', id: 'empty-session' }, 'This session is empty.'));
       const scroller = el('div', { id: 'scroller' }, thread);
       content.append(scroller);
+      // For the 5-second refresh: what is shown, so only new lines are added.
+      openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
 
       requestAnimationFrame(() => {
         const target = highlightLine ? thread.querySelector(`[data-line="${highlightLine}"]`) : null;
@@ -936,11 +1422,6 @@
       const h = new URLSearchParams(location.hash.slice(1));
       if (h.has('q')) showSearch(h.get('q'));
     });
-    $('refresh').addEventListener('click', async () => {
-      await loadProjects();
-      await loadSessions();
-      route();
-    });
     document.addEventListener('keydown', (e) => {
       if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
         e.preventDefault();
@@ -948,29 +1429,257 @@
       }
     });
     window.addEventListener('popstate', route);
-    // Keep the list fresh while the window is visible.
-    setInterval(() => { if (!document.hidden) loadSessions(); }, 20000);
+    // ---------- auto refresh (every 5 seconds) ----------
+    // Session list, the open session, projects and the account, while the
+    // window is visible. The header shows what is happening.
+    const REFRESH_MS = 5000;
+    const refresh = { state: 'idle', at: null, error: null, running: false };
+    function renderRefresh() {
+      const b = $('refresh');
+      b.className = 'refresh-status' + (refresh.state === 'refreshing' ? ' refreshing' : refresh.state === 'error' ? ' error' : '');
+      b.title = refresh.state === 'error'
+        ? `Could not refresh: ${refresh.error}. Retrying every 5 seconds; click to retry now.`
+        : 'Refreshes every 5 seconds. Click to refresh now.';
+    }
+    async function refreshNow() {
+      if (refresh.running) return;
+      refresh.running = true;
+      const started = Date.now();
+      refresh.state = 'refreshing';
+      renderRefresh();
+      try {
+        await loadSessions({ quiet: true });
+        await refreshOpenSession();
+        if (cloud) await loadCloud();
+        refresh.at = Date.now();
+        refresh.state = 'ok';
+        refresh.error = null;
+      } catch (err) {
+        refresh.state = 'error';
+        refresh.error = err.message;
+      } finally {
+        // Stop only when the current turn completes: every spin is at least
+        // one whole turn (half a second) and ends upright, never cut off.
+        const svg = $('refresh').querySelector('svg');
+        let done = false;
+        const stop = () => {
+          if (done) return;
+          done = true;
+          svg.removeEventListener('animationiteration', stop);
+          refresh.running = false;
+          renderRefresh();
+        };
+        svg.addEventListener('animationiteration', stop);
+        // If animation events do not come (e.g. animations disabled), stop
+        // after the half-second minimum anyway.
+        setTimeout(stop, Math.max(0, 500 - (Date.now() - started)) + 600);
+      }
+    }
+    $('refresh').addEventListener('click', () => { loadProjects(); refreshNow(); });
+    setInterval(() => {
+      if (!document.hidden) refreshNow();
+    }, REFRESH_MS);
+    // Projects change rarely: every 30 seconds.
+    setInterval(() => { if (!document.hidden) loadProjects(); }, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
 
-    // Version and build of the app or server that served this page, in the
-    // header, with the full details on hover.
-    getJson('/version').then((b) => {
-      const short = b.commit ? b.commit.slice(0, 7) : '';
-      const badge = $('build');
-      badge.textContent = `v${b.version}` + (b.build && b.build !== 'dev' ? ` (${b.build})` : ' dev');
-      badge.title = [
-        `Scry ${b.version}`,
-        `Build ${b.build}`,
-        short && `Commit ${short}`,
-        b.builtAt && `Built ${fmtFull(b.builtAt)}`,
-        b.app === 'mac' ? `macOS app · ${b.arch} · Electron ${b.electron}` : b.app === 'server' ? 'Server' : '',
-      ].filter(Boolean).join('\n');
-      badge.hidden = false;
-    }).catch(() => { /* older server without /version */ });
+    // ---------- appearance ----------
+    function currentTheme() { return store.get('scry.theme') || 'system'; }
+    function applyTheme(theme) {
+      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      else delete document.documentElement.dataset.theme;
+      for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme));
+      // The native window (title bar) follows in the desktop app.
+      postJson('cloud/theme', { theme }).catch(() => {});
+    }
+    for (const b of document.querySelectorAll('[data-theme-choice]')) {
+      b.addEventListener('click', () => { store.set('scry.theme', b.dataset.themeChoice); applyTheme(b.dataset.themeChoice); });
+    }
+    applyTheme(currentTheme());
+
+    // ---------- menu ----------
+    const menu = $('menu');
+    function setMenu(open) {
+      menu.hidden = !open;
+      $('menu-btn').setAttribute('aria-expanded', String(open));
+      if (open) menu.querySelector('.menu-item').focus();
+    }
+    $('menu-btn').addEventListener('click', (e) => { e.stopPropagation(); setMenu(menu.hidden); });
+    document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) setMenu(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { setMenu(false); $('menu-btn').focus(); } });
+    $('menu-analytics').addEventListener('click', () => { setMenu(false); analyticsDialog(); });
+    $('menu-about').addEventListener('click', () => { setMenu(false); aboutDialog(); });
+
+    // ---------- about ----------
+    let buildInfo = null;
+    getJson('/version').then((b) => { buildInfo = b; }).catch(() => {});
+    async function aboutDialog() {
+      if (!buildInfo) { try { buildInfo = await getJson('/version'); } catch (_) { buildInfo = {}; } }
+      const b = buildInfo;
+      const u = cloud && cloud.update;
+      const row = (k, v) => (v ? el('div', { className: 'kv' }, el('span', {}, k), el('b', { className: 'mono' }, v)) : null);
+      const updateLine = el('div', { className: 'kv' }, el('span', {}, 'Updates'), el('b', {},
+        !u || !u.latest ? 'No release info' : u.required ? `Update required (${u.minimum}+)` : u.available ? `Scry ${u.latest} is available` : 'Up to date'));
+      const check = el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
+        check.disabled = true; check.textContent = 'Checking…';
+        await cloudAction('check-update');
+        await loadCloud();
+        aboutDialog();
+      } }, 'Check for updates');
+      openDialog(
+        el('div', { className: 'about-head' }, el('div', { className: 'orb-lg' }),
+          el('div', {}, el('h2', {}, 'Scry for Mac'), el('p', {}, 'Every Claude Code session, synced to your Mac and searchable.'))),
+        el('div', { className: 'acct-sec' },
+          row('Version', b.version ? `${b.version}${b.build && b.build !== 'dev' ? ` (build ${b.build})` : ' (development)'}` : ''),
+          row('Commit', b.commit ? b.commit.slice(0, 7) : ''),
+          row('Built', b.builtAt ? fmtFull(b.builtAt) : ''),
+          row('Platform', b.app === 'mac' ? `macOS · ${b.arch}` : b.app || ''),
+          row('Electron', b.electron || ''),
+          cloud ? updateLine : null,
+        ),
+        cloud ? el('div', { className: 'acct-sec' },
+          row('Server', cloud.serverUrl),
+          row('Account', cloud.account ? cloud.account.email : 'Not signed in'),
+          row('Sessions folder', cloud.dataDir),
+          row('Sync', cloud.signedIn ? syncLabel(cloud.sync) : cloud.configured ? '' : 'Off: no Google sign-in in this build'),
+        ) : null,
+        b.logFile ? el('div', { className: 'acct-sec' },
+          el('div', { className: 'kv' }, el('span', {}, 'Log file'),
+            el('b', { className: 'mono' }, b.logFile.replace(/^\/Users\/[^/]+/, '~'), ' ',
+              el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('show-log') }, 'Show in Finder'))),
+        ) : null,
+        el('div', { className: 'actions' },
+          cloud && u && u.available ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,
+          cloud ? check : null,
+          el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Done')),
+      );
+    }
+
+    // ---------- analytics ----------
+    function niceMax(v) {
+      if (v <= 0) return 1024;
+      const p = Math.pow(10, Math.floor(Math.log10(v)));
+      for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
+      return 10 * p;
+    }
+    const fmtNum = (n) => Number(n || 0).toLocaleString();
+    const dayLabel = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+    // One bar per UTC day (bytes), with a per-project tooltip.
+    function barChart(days, byDay) {
+      const plot = el('div', { className: 'plot' });
+      const yaxis = el('div', { className: 'yaxis' });
+      const max = niceMax(Math.max(...days.map((d) => byDay.get(d).bytes)));
+      for (const f of [0.5, 1]) {
+        plot.append(el('div', { className: 'gridline', style: `bottom:${f * 100}%` }));
+        yaxis.append(el('span', { style: `top:${(1 - f) * 100}%` }, fmtBytes(max * f)));
+      }
+      yaxis.append(el('span', { style: 'top:100%' }, '0'));
+      const tip = el('div', { className: 'tip', hidden: true });
+      const bars = el('div', { className: 'bars' });
+      for (const day of days) {
+        const d = byDay.get(day);
+        const pct = (d.bytes / max) * 100;
+        const slot = el('div', { className: 'slot', tabIndex: 0, ariaLabel: `${dayLabel(day)}: ${fmtBytes(d.bytes)}` },
+          el('i', { style: `height:${d.bytes ? Math.max(pct, 1.5) : 0}%` }));
+        const show = () => {
+          tip.replaceChildren(el('b', {}, `${dayLabel(day)} · ${d.bytes ? fmtBytes(d.bytes) : 'nothing synced'}`),
+            ...d.projects.slice().sort((x, y) => y.bytes - x.bytes).map((p) => el('div', {}, `${p.project}: ${fmtBytes(p.bytes)}, ${fmtNum(p.lines)} lines`)));
+          tip.hidden = false;
+          const r = slot.getBoundingClientRect();
+          const box = plot.getBoundingClientRect();
+          tip.style.left = `${r.left - box.left > box.width / 2 ? r.left - box.left - 8 - tip.offsetWidth : r.left - box.left + r.width + 8}px`;
+          tip.style.top = `${Math.max(0, Math.min(box.height - (pct / 100) * box.height, box.height - tip.offsetHeight))}px`;
+        };
+        slot.addEventListener('mouseenter', show);
+        slot.addEventListener('focus', show);
+        slot.addEventListener('mouseleave', () => { tip.hidden = true; });
+        slot.addEventListener('blur', () => { tip.hidden = true; });
+        bars.append(slot);
+      }
+      plot.append(bars, tip);
+      return [
+        el('div', { className: 'chart', role: 'img', ariaLabel: 'Data synced per day' }, yaxis, plot),
+        el('div', { className: 'xaxis' }, el('span', {}, dayLabel(days[0])), el('span', {}, dayLabel(days[Math.floor(days.length / 2)])), el('span', {}, 'Today')),
+      ];
+    }
+
+    const tile = (k, v) => el('div', { className: 'tile' }, el('div', { className: 'k' }, k), el('div', { className: 'v' }, v));
+
+    async function analyticsDialog() {
+      dlg.classList.add('wide');
+      openDialog(el('h2', {}, 'Analytics'), el('div', { className: 'placeholder' }, 'Loading…'));
+      dlg.addEventListener('close', () => dlg.classList.remove('wide'), { once: true });
+      const parts = [el('h2', {}, 'Analytics')];
+
+      // On this Mac: every session file, synced and Claude Code's own.
+      let all = [];
+      try { all = await scry.sessions(null); } catch (_) { /* shown as empty */ }
+      const local = new Map();
+      for (const x of all) {
+        const p = local.get(x.project) || { sessions: 0, bytes: 0, last: null };
+        p.sessions++; p.bytes += x.size || 0;
+        if (!p.last || x.updatedAt > p.last) p.last = x.updatedAt;
+        local.set(x.project, p);
+      }
+      const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+      parts.push(el('div', { className: 'acct-sec' },
+        el('h3', {}, 'On this Mac'),
+        el('div', { className: 'tiles' },
+          tile('Sessions', fmtNum(all.length)),
+          tile('Active in 7 days', fmtNum(all.filter((x) => x.updatedAt >= weekAgo).length)),
+          tile('Projects', fmtNum(local.size)),
+          tile('On disk', fmtBytes(all.reduce((n, x) => n + (x.size || 0), 0)))),
+        el('div', { className: 'table-wrap', style: 'overflow-x:auto' }, el('table', { className: 'data' },
+          el('thead', {}, el('tr', {}, el('th', {}, 'Project'), el('th', { className: 'num' }, 'Sessions'), el('th', { className: 'num' }, 'Size'), el('th', {}, 'Last activity'))),
+          el('tbody', {}, [...local.entries()].sort((a, b) => b[1].sessions - a[1].sessions).map(([name, p]) => el('tr', {},
+            el('td', { className: 'mono' }, projectLabel(name)), el('td', { className: 'num' }, fmtNum(p.sessions)),
+            el('td', { className: 'num mono' }, fmtBytes(p.bytes)), el('td', {}, p.last ? fmtRel(p.last) : '–')))))),
+      ));
+
+      // Synced to the account: the server's per-project and per-day counts.
+      if (cloudOn()) {
+        const a = await cloudAction('analytics', { days: 30 });
+        if (a.error) {
+          parts.push(el('div', { className: 'acct-sec' }, el('h3', {}, 'Synced to your account'), el('div', { className: 'error' }, a.error)));
+        } else {
+          const days = [];
+          const end = new Date(a.today + 'T00:00:00Z');
+          for (let i = a.days - 1; i >= 0; i--) days.push(new Date(end.getTime() - i * 86400000).toISOString().slice(0, 10));
+          const byDay = new Map(days.map((d) => [d, { bytes: 0, lines: 0, projects: [] }]));
+          for (const d of a.daily) { const x = byDay.get(d.day); if (x) { x.bytes += d.bytes; x.lines += d.lines; x.projects.push(d); } }
+          const sum = (k) => a.projects.reduce((n, p) => n + (p[k] || 0), 0);
+          parts.push(el('div', { className: 'acct-sec' },
+            el('h3', {}, 'Synced to your account'),
+            el('div', { className: 'tiles' },
+              tile('Sessions', fmtNum(sum('sessions'))),
+              tile('Active in 7 days', fmtNum(sum('activeSessions7d'))),
+              tile('Lines', fmtNum(sum('lines'))),
+              tile('Last 30 days', fmtBytes(days.reduce((n, d) => n + byDay.get(d).bytes, 0)))),
+            el('div', { className: 'chart-head' }, el('b', {}, 'Data synced per day'), el('span', {}, 'last 30 days, all projects (UTC)')),
+            ...barChart(days, byDay),
+            el('div', { style: 'overflow-x:auto' }, el('table', { className: 'data' },
+              el('thead', {}, el('tr', {}, el('th', {}, 'Project'), el('th', { className: 'num' }, 'Sessions'), el('th', { className: 'num' }, 'Lines'), el('th', { className: 'num' }, 'Data'), el('th', {}, 'Last activity'))),
+              el('tbody', {}, a.projects.map((p) => el('tr', {},
+                el('td', { className: 'mono' }, p.name), el('td', { className: 'num' }, fmtNum(p.sessions)), el('td', { className: 'num' }, fmtNum(p.lines)),
+                el('td', { className: 'num mono' }, p.bytes ? fmtBytes(p.bytes) : '–'), el('td', {}, p.lastActivityAt ? fmtRel(p.lastActivityAt) : 'Never')))))),
+          ));
+        }
+      } else if (cloud && cloud.configured) {
+        parts.push(el('div', { className: 'acct-sec' }, el('h3', {}, 'Synced to your account'), el('p', {}, 'Sign in to see what each project has synced.')));
+      }
+      parts.push(el('div', { className: 'actions' }, el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Done')));
+      if (dlg.open) openDialog(...parts);
+    }
 
     (async () => {
+      await loadCloud();
       await loadProjects();
       await loadSessions();
       route();
+      refresh.at = Date.now();
+      refresh.state = 'ok';
+      renderRefresh();
     })();
   </script>
 </body>

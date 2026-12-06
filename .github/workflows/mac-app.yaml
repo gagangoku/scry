@@ -7,8 +7,25 @@ name: Build macOS app
 # https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg
 # Scry-mac.dmg stays on the release as a copy of the arm64 DMG for old links.
 # Runs only on demand, from the Actions tab (Run workflow).
+#
+# Versions: each build gets a new app version, the `version` input or, when
+# empty, <major>.<minor>.<run number> from package.json (always increasing).
+# It must be above the version already published. After the DMGs, the
+# workflow uploads latest.json ({version, notes, build, commit, builtAt}) to
+# the release; the scry server reads it to know the latest app, and offers
+# the update to older apps. The minimum version is not set here: it is the
+# LaunchDarkly flag scry-mac-min-version.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version, e.g. 1.2.0 (empty: major.minor from package.json, run number as patch)'
+        required: false
+        default: ''
+      notes:
+        description: "What's new (shown in the app's update banner)"
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -27,9 +44,50 @@ jobs:
         with:
           node-version: 22
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: server/go.sum
+
       - run: npm ci
 
+      - name: Choose the app version
+        id: version
+        env:
+          INPUT: ${{ inputs.version }}
+          RUN: ${{ github.run_number }}
+        run: |
+          if [ -n "$INPUT" ]; then
+            VERSION="$INPUT"
+          else
+            VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").$RUN"
+          fi
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must look like 1.2.0, got $VERSION"; exit 1; }
+          # Never publish a version at or below the one already out.
+          CURRENT="$(curl -fsSL https://github.com/${{ github.repository }}/releases/download/mac-latest/latest.json 2>/dev/null | jq -r '.version // empty' || true)"
+          if [ -n "$CURRENT" ] && ! node -e '
+            const [a, b] = process.argv.slice(1).map((v) => v.split(".").map(Number));
+            const d = a.map((x, i) => x - b[i]).find((x) => x !== 0);
+            process.exit(d > 0 ? 0 : 1);' "$VERSION" "$CURRENT"; then
+            echo "version $VERSION is not above the published $CURRENT"; exit 1
+          fi
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building Scry $VERSION (published: ${CURRENT:-none})"
+
       - run: npm test
+
+      # Without the Google client the app cannot sign in, sync or create
+      # projects on the server (build 4 shipped like that): refuse to build.
+      - name: Check the Google sign-in secrets
+        env:
+          CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ]; then
+            echo "::error::Set the GOOGLE_DESKTOP_CLIENT_ID and GOOGLE_DESKTOP_CLIENT_SECRET repository secrets (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
 
       # Stamped into the app: GET /version, the header badge, About Scry.
       - name: Write build-info.json
@@ -39,10 +97,13 @@ jobs:
             "build": "${{ github.run_number }}",
             "commit": "${{ github.sha }}",
             "ref": "${{ github.ref_name }}",
-            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "serverUrl": "https://usescry.com",
+            "googleClientId": "${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}",
+            "googleClientSecret": "${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}"
           }
           EOF
-          cat build-info.json
+          grep -v googleClientSecret build-info.json
 
       # Ad-hoc signed (mac.identity "-"), not notarized: no Apple Developer
       # account is needed, and users clear Gatekeeper once on first launch.
@@ -64,3 +125,18 @@ jobs:
             --notes "Latest build of the Scry desktop app from master. Install steps: https://github.com/gagangoku/scry#macos-app"
           cp dist/Scry-mac-arm64.dmg dist/Scry-mac.dmg
           gh release upload mac-latest dist/Scry-mac-arm64.dmg dist/Scry-mac-x64.dmg dist/Scry-mac.dmg --clobber
+          gh release edit mac-latest --title "Scry for macOS ${{ steps.version.outputs.version }}"
+
+      # Last, once the DMGs are up: the server reads this to know the latest
+      # version, so it never offers a build that cannot be downloaded yet.
+      - name: Publish latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          jq -n --arg version "$VERSION" --arg notes "$NOTES" --arg build "${{ github.run_number }}" \
+            --arg commit "${{ github.sha }}" --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $version, notes: $notes, build: $build, commit: $commit, builtAt: $builtAt}' > latest.json
+          cat latest.json
+          gh release upload mac-latest latest.json --clobber
