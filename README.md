@@ -112,6 +112,10 @@ Cloud Storage (`deploy/backup-gcs.yaml`); the header of
   `POST /projects/token {name}` create a project and rotate its token, **from
   the Mac app only** (its device token; a browser gets `403`). Projects are
   per user (two users can both have `work`); a token is shown once.
+  `POST /projects/delete {name}` (also Mac app only) deletes a project: its
+  token stops working at once, its lines still waiting in the spool are
+  dropped (so they never reach the Mac), and its analytics go. Metered usage
+  is not refunded.
 - `GET /analytics[?days=30]`: per project, sessions, sessions active in the
   last 7 days, lines, bytes and last activity, and per-day lines and bytes.
   The web account page shows them as tiles, a 30-day chart and a table.
@@ -279,7 +283,20 @@ electron-builder's `CSC_LINK`/`APPLE_ID` secrets in the workflow, in place of
   `repos: [{ name, url, branch? }]` (`[]` when unknown). Sessions logged before
   the plugin sent `repos` show none. The sidebar filter matches repo names and
   branches.
-- **Search** (`/` to focus): case-insensitive substring match. With **All
+- **Archive** (session header): hides a session from the sidebar and from
+  search, after a confirmation; nothing is deleted. **Archived** (top of the
+  sidebar) lists archived sessions, where **Unarchive** brings one back.
+  Marks are kept per Mac in `~/.jsonl-sessions/.scry/archived.json`; lines
+  synced into an archived session keep it archived. Local API:
+  `GET /sessions?archived=1`, `POST /sessions/archive {project, id, archived}`.
+- **Delete** (header, with a project selected): deletes the project after
+  you type its name to confirm. It is deleted on the scry server first (its
+  ingest token stops working, pending lines are dropped), then its sessions
+  on this Mac. Sessions in an older Drive backup come back if you restore it.
+  Projects only on this Mac (from before the server) are deleted locally;
+  `claude-code-local` cannot be deleted.
+- **Search** (`/` to focus): case-insensitive substring match; archived
+  sessions are left out. With **All
   projects** it covers every synced session and `~/.claude/projects/`; with
   one project, only that project. A local word index (below) narrows which
   files are read. Clicking a hit opens the session scrolled to that line.
