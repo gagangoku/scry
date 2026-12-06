@@ -5,6 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { SearchIndex } = require('../lib/index');
+const { IndexClient } = require('../lib/index-client');
+const { searchJsonl } = require('../lib/core');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scry-index-'));
@@ -65,6 +67,33 @@ const { SearchIndex } = require('../lib/index');
     const cand = idx.candidates(q);
     assert.ok(cand === null || cand.has(f), `missed ${JSON.stringify(q)} in ${text}`);
   }
+
+  // Hex IDs are not indexed, and all-hex query tokens never narrow
+  const h = path.join(dir, 'p', 'h.jsonl');
+  fs.writeFileSync(h, '{"uuid":"3f2a9c1e-77b0-4d2e-9a51-0c6e1d8b4f2a","sha":"deadbeef1234cafe"}\n');
+  await idx.update();
+  assert.ok(![...idx.words.keys()].some((w) => w === '0c6e1d8b4f2a' || w === 'deadbeef1234cafe'), 'hex ids skipped');
+  assert.ok(idx.words.has('uuid') && idx.words.has('4d2e'), 'short hex and words kept');
+  for (const q of ['0c6e1d8b', 'beef1234', 'cafe', '9c1e-77b0', 'sha":"dead']) {
+    const cand = idx.candidates(q);
+    assert.ok(cand === null || cand.has(h), `missed ${q}`);
+  }
+
+  // The client runs the same index in a child process
+  const client = new IndexClient({ file: path.join(tmp, 'client.json'), dirs: [dir] });
+  await client.update();
+  assert.ok((await client.candidates('giraffe')).has(a));
+  assert.strictEqual(await client.candidates('...'), null);
+  const hits = await searchJsonl({ index: client, dirs: [dir], query: 'giraffes' });
+  assert.deepStrictEqual(hits.map((x) => x.file), [a]);
+  // A dead process is restarted on the next call
+  client.child.kill();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok((await client.candidates('giraffe')).has(a), 'restarted');
+  client.stop();
+  assert.strictEqual(await client.candidates('giraffe'), null, 'stopped: scan everything');
+  assert.strictEqual(await client.update(), 0, 'update never rejects');
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('index test passed');
 })().catch((err) => {
