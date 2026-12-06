@@ -7,7 +7,8 @@ import type { EngineInterface, PromptSubmitAttachment, Register } from 'claude-c
 // aborted and errored included), so a long or interrupted turn never loses the
 // prompt. attachments lists a prompt's pasted images and documents:
 // { type, mediaType?, filename?, data? }, data being the item's base64 bytes as
-// the model received them (left out when unreadable or over MAX_MEDIA_BYTES).
+// the model received them (left out when unreadable or over MAX_MEDIA_BYTES, 2 MB, and in the
+// copy sent to scry when scry refuses the line for its size or storage).
 // remote_session_id is the claude.ai/code session id (session_01...),
 // resolved best-effort in cloud sessions; it is also the scry session key.
 // repos is the git repositories the session works on,
@@ -171,7 +172,23 @@ async function ingest($: EngineInterface, url: string, project: string, line: st
   if (res.status === 402) throw new Error('HTTP 402: scry storage limit reached, add storage in the Scry app or at /app')
   // 507: the server holds 50 MB that has not synced to the Scry Mac app yet.
   if (res.status === 507) throw new Error('HTTP 507: scry is waiting for your Mac to sync, open the Scry app')
+  if (res.status === 413) throw new IngestTooLarge('HTTP 413: line too large for scry')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+class IngestTooLarge extends Error {}
+
+// A prompt line without its attachments' bytes, each marked with why; null
+// when the line carries none (nothing to shed).
+function withoutMedia(line: string, why: string): string | null {
+  try {
+    const obj = JSON.parse(line) as { attachments?: LoggedAttachment[] }
+    if (!Array.isArray(obj.attachments) || !obj.attachments.some((a) => a.data !== undefined)) return null
+    obj.attachments = obj.attachments.map(({ data, ...a }) => (data !== undefined ? { ...a, note: why } : a))
+    return JSON.stringify(obj)
+  } catch {
+    return null
+  }
 }
 
 // Lines waiting to be uploaded to scry. Hooks only queue and set a timer: a
@@ -205,7 +222,19 @@ async function flushOutbox($: EngineInterface): Promise<void> {
     while (outbox.length > 0) {
       const head = outbox[0]
       if (head === undefined) break
-      await ingest($, url, project, head.line, remoteSessionId !== '' ? remoteSessionId : head.sessionId)
+      const sid = remoteSessionId !== '' ? remoteSessionId : head.sessionId
+      try {
+        await ingest($, url, project, head.line, sid)
+      } catch (err) {
+        // A line refused for its size or the storage allowance goes up
+        // without its attachments' bytes rather than holding up every line
+        // after it; the local JSONL keeps them.
+        const full = err instanceof IngestTooLarge || (err instanceof Error && err.message.startsWith('HTTP 402'))
+        const slim = full ? withoutMedia(head.line, 'not uploaded to scry: over the storage limit') : null
+        if (slim === null) throw err
+        head.line = slim
+        await ingest($, url, project, slim, sid)
+      }
       outbox.shift()
     }
   } catch (err) {
@@ -254,7 +283,8 @@ async function searchLines($: EngineInterface, query: string): Promise<string[]>
 }
 
 // Largest attachment whose bytes are logged; bigger ones keep only their kind.
-const MAX_MEDIA_BYTES = 10 * 1024 * 1024
+// Kept small: scry meters storage (20 MB free), and base64 adds a third.
+const MAX_MEDIA_BYTES = 2 * 1024 * 1024
 
 type LoggedAttachment = { type: string; mediaType?: string; filename?: string; data?: string; note?: string }
 
