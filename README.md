@@ -271,6 +271,12 @@ npm install
 npm start
 ```
 
+A checkout run this way reports its version to the scry server as `dev`
+(there is no `build-info.json`), so the server's minimum app version does
+not block it and no update is offered: its code is what is checked out,
+not an old release. Set `SCRY_APP_VERSION=1.0.0` (any version) to report
+that version instead, e.g. to try the update screens.
+
 The window is a browser on the app's own local server
 (`http://127.0.0.1:9999/app`, localhost only), which serves the sessions
 viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
@@ -609,7 +615,8 @@ locally (one-time setup, step 1).
 
    (`cd server && go run .` works too: it finds `../public` and
    `../claude-chat-logger`.) Add `SCRY_MAC_MIN_VERSION=` /
-   `SCRY_MAC_LATEST_VERSION=` to try the update screens without LaunchDarkly.
+   `SCRY_MAC_LATEST_VERSION=` to try the update screens without LaunchDarkly
+(with `SCRY_APP_VERSION` set on the app: a checkout reports `dev`).
    Open `http://localhost:8080/app` and sign in; projects and tokens are
    created in the app (step 3).
 

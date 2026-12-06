@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProc
 const path = require('path');
 const os = require('os');
 const { createIngestServer } = require('./lib/core');
-const { loadBuildInfo } = require('./lib/build-info');
+const { loadBuildInfo, reportedVersion } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
 const { Cloud } = require('./lib/cloud');
@@ -88,7 +88,7 @@ app.whenReady().then(async () => {
     version: `build ${BUILD_INFO.build} · ${short} · ${BUILD_INFO.arch}`,
     credits: BUILD_INFO.builtAt ? `Built ${BUILD_INFO.builtAt}` : 'Development build',
   });
-  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}`);
+  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}, reporting version ${reportedVersion(BUILD_INFO)}`);
   if (!CONFIG.GOOGLE_CLIENT_ID) console.error('scry: this build has no Google client ID: sign-in, sync and backups are off');
   const appDir = app.getPath('userData');
   console.log(`scry: sessions in ${CONFIG.DATA_DIR}, app state (sync.json, account.json) in ${appDir}`);
@@ -122,7 +122,8 @@ app.whenReady().then(async () => {
     secrets,
     index,
     deviceName: os.hostname().replace(/\.local$/, ''),
-    appVersion: BUILD_INFO.version,
+    // "dev" from a checkout: the server's minimum version does not apply.
+    appVersion: reportedVersion(BUILD_INFO),
     // The UI's Appearance setting drives the native window (title bar,
     // scrollbars, dialogs) too.
     onTheme: (theme) => { nativeTheme.themeSource = theme; },
