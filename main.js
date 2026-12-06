@@ -1,9 +1,9 @@
-const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProcess } = require('electron');
 const path = require('path');
 const os = require('os');
 const { createIngestServer } = require('./lib/core');
 const { loadBuildInfo } = require('./lib/build-info');
-const { SearchIndex } = require('./lib/index');
+const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
 const { Cloud } = require('./lib/cloud');
 
@@ -84,9 +84,22 @@ app.whenReady().then(async () => {
   });
   const appDir = app.getPath('userData');
   // The search index covers synced sessions and Claude Code's own transcripts.
-  index = new SearchIndex({
+  // It runs in its own process: loading, building and saving it takes seconds
+  // to minutes on a large ~/.claude/projects, and on this process that froze
+  // the local server and left the window blank.
+  index = new IndexClient({
     file: path.join(appDir, 'search-index.json'),
     dirs: [CONFIG.DATA_DIR, ...Object.values(CONFIG.LOCAL_PROJECTS)],
+    fork: (script) => {
+      const child = utilityProcess.fork(script, [], { serviceName: 'Scry Search Index' });
+      return {
+        send: (m) => child.postMessage(m),
+        onMessage: (fn) => child.on('message', fn),
+        onExit: (fn) => child.on('exit', fn),
+        kill: () => child.kill(),
+      };
+    },
+    log: (msg) => console.log(`scry: ${msg}`),
   });
   cloud = new Cloud({
     serverUrl: CONFIG.SERVER_URL,
@@ -140,9 +153,9 @@ app.whenReady().then(async () => {
 
   // Sync in the background from launch, and index what is already on disk.
   cloud.start();
-  index.update().catch((err) => console.error('scry: indexing failed:', err.message));
+  index.update();
   // Claude Code keeps writing ~/.claude/projects: keep the index current.
-  setInterval(() => index.update().catch(() => {}), 60 * 1000);
+  setInterval(() => index.update(), 60 * 1000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -157,5 +170,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   if (cloud) cloud.stop();
-  try { if (index) index.save(); } catch (_) { /* best effort */ }
+  // Each indexing run saves the index when it ends; stop the process.
+  if (index) index.stop();
 });
