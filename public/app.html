@@ -136,6 +136,11 @@
     .aside-title { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px; }
     .aside-title h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
     .count { font-size: 12px; color: var(--faint); }
+    .aside-title .right { display: flex; align-items: baseline; gap: 10px; }
+    .link-btn { border: 0; background: none; padding: 0; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .link-btn:hover { color: var(--text); text-decoration: underline; }
+    .link-btn.on { color: var(--accent); }
+    .icon-btn.danger:hover { color: #ff7b7b; border-color: rgba(217,83,79,.5); }
     .filter { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); }
     #sessions { overflow-y: auto; padding: 4px 8px 16px; flex: 1; }
     .sess {
@@ -425,6 +430,10 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>
       <span class="hide-sm">Token</span>
     </button>
+    <button class="icon-btn danger" id="delete-project" title="Delete this project, its sessions and its token" hidden>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+      <span class="hide-sm">Delete</span>
+    </button>
     <label class="search">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" placeholder="Describe a session: “the login bug, last week, late at night”" autocomplete="off" />
@@ -466,7 +475,7 @@
   <main>
     <aside>
       <div class="aside-head">
-        <div class="aside-title"><h2>Sessions</h2><span class="count" id="count"></span></div>
+        <div class="aside-title"><h2 id="list-title">Sessions</h2><span class="right"><span class="count" id="count"></span><button class="link-btn" id="archived-btn" type="button" title="Show archived sessions">Archived</button></span></div>
         <input class="filter" id="filter" placeholder="Filter by name or id…" autocomplete="off" />
       </div>
       <div id="sessions"><div class="placeholder">Loading…</div></div>
@@ -508,7 +517,9 @@
       projects: () => getJson('projects'),
       createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
       rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
-      sessions: (project) => getJson('sessions?' + projParam(project)),
+      deleteProject: (name) => viaCloud('cloud/delete-project', 'projects/delete', { name }),
+      archive: (project, id, archived) => postJson('sessions/archive', { project, id, archived }),
+      sessions: (project, archived = false) => getJson('sessions?' + projParam(project) + (archived ? '&archived=1' : '')),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
       smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
@@ -668,6 +679,90 @@
       const p = selectedProject();
       const info = projectsInfo.find((x) => x.name === p);
       $('token-btn').hidden = !p || Boolean(info && info.local);
+      $('delete-project').hidden = !p || Boolean(info && info.local);
+    }
+
+    // A dialog asking to confirm `action`; resolves true when confirmed.
+    // With `typeToConfirm`, the button only works once that text is typed.
+    function confirmDialog({ title, body, action, danger = false, typeToConfirm = null, run }) {
+      const err = el('div', { className: 'error' });
+      const input = typeToConfirm ? el('input', { autocomplete: 'off', spellcheck: false, placeholder: typeToConfirm }) : null;
+      const go = el('button', { className: 'primary' + (danger ? ' danger' : ''), type: 'submit', disabled: Boolean(typeToConfirm) }, action);
+      if (input) input.addEventListener('input', () => { go.disabled = input.value.trim() !== typeToConfirm; });
+      const form = el('form', {
+        className: 'dlg',
+        onsubmit: async (e) => {
+          e.preventDefault();
+          if (input && input.value.trim() !== typeToConfirm) return;
+          err.textContent = '';
+          go.disabled = true;
+          const r = await Promise.resolve(run()).catch((e2) => ({ error: e2.message }));
+          go.disabled = false;
+          if (r && r.error) { err.textContent = r.error; return; }
+          dlg.close();
+        },
+      },
+        el('h2', {}, title),
+        ...[].concat(body).map((b) => (typeof b === 'string' ? el('p', {}, b) : b)),
+        input ? el('label', {}, `Type “${typeToConfirm}” to confirm`, input) : null,
+        err,
+        el('div', { className: 'actions' },
+          el('button', { className: 'icon-btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+          go),
+      );
+      delete dlg.dataset.kind;
+      dlg.innerHTML = '';
+      dlg.append(form);
+      if (!dlg.open) dlg.showModal();
+      (input || go).focus();
+    }
+
+    function deleteProjectDialog() {
+      const name = selectedProject();
+      if (!name) return;
+      const info = projectsInfo.find((p) => p.name === name);
+      if (info && info.local) return;
+      confirmDialog({
+        title: `Delete project “${name}”?`,
+        body: [
+          el('div', { className: 'notice' }, 'This cannot be undone.'),
+          `All of this project’s sessions are deleted from this Mac${cloud ? ', and anything still waiting on the scry server is dropped' : ''}. Its ingest token stops working at once: Claude environments still using it can no longer send sessions.`,
+          cloud ? 'Sessions in an older Google Drive backup come back if you restore it.' : null,
+        ].filter(Boolean),
+        action: 'Delete project',
+        danger: true,
+        typeToConfirm: name,
+        run: async () => {
+          const r = await scry.deleteProject(name);
+          if (r.error) return r;
+          store.set('scry.project', ALL);
+          await loadProjects(ALL);
+          await loadSessions();
+          if (current && current.project === name) setHash({});
+          route();
+          return r;
+        },
+      });
+    }
+
+    function archiveDialog(s) {
+      const archive = !s.archivedAt;
+      confirmDialog({
+        title: archive ? 'Archive this session?' : 'Unarchive this session?',
+        body: archive
+          ? [el('p', {}, el('b', {}, s.title || s.id)), 'It is hidden from the session list and from search. Nothing is deleted: find it under Archived in the sidebar, and unarchive it any time.']
+          : [el('p', {}, el('b', {}, s.title || s.id)), 'It shows in the session list and in search again.'],
+        action: archive ? 'Archive' : 'Unarchive',
+        run: async () => {
+          const r = await scry.archive(s.project, s.id, archive);
+          if (r.error) return r;
+          await loadSessions();
+          // Archived: back to the list it left. Unarchived: stay on it.
+          if (archive) setHash({});
+          route();
+          return r;
+        },
+      });
     }
 
     // ---------- project dialog ----------
@@ -776,16 +871,30 @@
     // Re-renders only when the list changed, so the 5-second refresh does
     // not disturb hover or scroll. Throws on failure (for the status).
     let sessionsSig = '';
+    // The sidebar lists archived sessions instead of the others.
+    let showArchived = false;
+    function setShowArchived(on) {
+      showArchived = on;
+      $('archived-btn').classList.toggle('on', on);
+      $('archived-btn').textContent = on ? '← All sessions' : 'Archived';
+      $('archived-btn').title = on ? 'Back to the session list' : 'Show archived sessions';
+      $('list-title').textContent = on ? 'Archived' : 'Sessions';
+      sessionsSig = '';
+      loadSessions();
+    }
     async function loadSessions({ quiet = false } = {}) {
+      const archivedMode = showArchived;
       try {
-        sessions = await scry.sessions(selectedProject());
+        const list = await scry.sessions(selectedProject(), archivedMode);
+        if (archivedMode !== showArchived) return;
+        sessions = list;
       } catch (err) {
         if (quiet) throw err;
         listEl.innerHTML = '';
         listEl.append(el('div', { className: 'placeholder' }, `Could not load sessions: ${err.message}`));
         return;
       }
-      const sig = JSON.stringify(sessions.map((x) => [x.project, x.id, x.updatedAt, x.title]));
+      const sig = JSON.stringify([showArchived, sessions.map((x) => [x.project, x.id, x.updatedAt, x.title, x.archivedAt])]);
       if (quiet && sig === sessionsSig) return;
       sessionsSig = sig;
       renderList();
@@ -823,7 +932,8 @@
       $('count').textContent = sessions.length ? (f ? `${shown.length} of ${sessions.length}` : `${sessions.length}`) : '';
       listEl.innerHTML = '';
       if (!shown.length) {
-        listEl.append(el('div', { className: 'placeholder' }, sessions.length ? 'No sessions match.' : 'No sessions yet.'));
+        listEl.append(el('div', { className: 'placeholder' }, sessions.length ? 'No sessions match.'
+          : showArchived ? 'No archived sessions. Archive a session from its header to hide it from the list and from search.' : 'No sessions yet.'));
         return;
       }
       const showProject = selectedProject() === null;
@@ -831,7 +941,7 @@
         const active = current && current.id === s.id && current.project === s.project;
         listEl.append(el('button', {
           className: 'sess' + (active ? ' active' : ''),
-          title: `${s.id}\nCreated ${fmtFull(s.createdAt)}\nUpdated ${fmtFull(s.updatedAt)}`,
+          title: `${s.id}\nCreated ${fmtFull(s.createdAt)}\nUpdated ${fmtFull(s.updatedAt)}${s.archivedAt ? `\nArchived ${fmtFull(s.archivedAt)}` : ''}`,
           onclick: () => openSession(s.project, s.id),
         },
           el('div', { className: 'title' }, s.title || s.id),
@@ -1453,6 +1563,11 @@
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
         title: 'Open this session’s chat on claude.ai',
       }, 'Open in Claude ↗') : null;
+      const archiveBtn = el('button', {
+        className: 'icon-btn', type: 'button',
+        title: s.archivedAt ? 'Show this session in the list and in search again' : 'Hide this session from the list and from search',
+        onclick: () => archiveDialog(s),
+      }, s.archivedAt ? 'Unarchive' : 'Archive');
       const updatedEl = el('span', { title: fmtFull(s.updatedAt) }, 'Updated ', fmtRel(s.updatedAt));
       const countEl = el('span', {}, `${s.lines.length} entries`);
       content.append(el('div', { className: 'chat-head' },
@@ -1461,6 +1576,7 @@
           el('h1', { title: s.title || s.id }, s.title || s.id),
           el('div', { className: 'sub' },
             projectChip(s.project),
+            s.archivedAt ? el('span', { className: 'chip warn', title: `Archived ${fmtFull(s.archivedAt)}` }, 'Archived') : null,
             ...(s.repos || []).map((r) => repoChip(r, true)),
             el('span', { className: 'mono' }, s.id),
             el('span', { title: fmtFull(s.createdAt) }, 'Created ', fmtFull(s.createdAt)),
@@ -1469,6 +1585,7 @@
           ),
         ),
         webBtn,
+        archiveBtn,
         copyBtn,
       ));
 
@@ -1644,7 +1761,7 @@
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
-      wrap.firstChild.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope}`;
+      wrap.firstChild.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope} (archived sessions are not searched)`;
       for (const h of hits) {
         const linked = h.session !== undefined;
         wrap.append(el('button', {
@@ -1682,6 +1799,8 @@
     filterInput.addEventListener('input', renderList);
     $('new-project').addEventListener('click', newProjectDialog);
     $('token-btn').addEventListener('click', tokenDialog);
+    $('delete-project').addEventListener('click', deleteProjectDialog);
+    $('archived-btn').addEventListener('click', () => setShowArchived(!showArchived));
     projectSel.addEventListener('change', async () => {
       store.set('scry.project', projectSel.value);
       updateTokenButton();

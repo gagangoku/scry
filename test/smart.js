@@ -11,7 +11,7 @@ const { parseQuery, timeFit } = require('../lib/nlq');
 const { SearchIndex } = require('../lib/index');
 const { SemanticIndex, extract } = require('../lib/semantic');
 const { Embedder, WordPiece, modelAvailable, DEFAULT_MODEL_DIR } = require('../lib/embedder');
-const { smartSearch } = require('../lib/core');
+const { smartSearch, setArchived } = require('../lib/core');
 const { IndexClient } = require('../lib/index-client');
 
 // Sunday 6 December 2026, 2pm local.
@@ -219,6 +219,14 @@ async function rankingTests() {
     query: 'login late at night',
   });
   assert.ok(out.results.length && out.results[0].project && out.results[0].session && out.results[0].title, JSON.stringify(out.results[0]));
+  assert.strictEqual(out.results[0].session, 'oauth-night');
+
+  // Archived sessions are left out, and come back when restored.
+  const routeSearch = () => smartSearch({ index: sem, dataDir: data, localProjects: { 'claude-code-local': local }, dirs: [data, local], query: 'login late at night' });
+  setArchived({ dataDir: data, project: 'work', id: 'oauth-night' });
+  assert.ok(!(await routeSearch()).results.some((x) => x.session === 'oauth-night'), 'archived: not found');
+  setArchived({ dataDir: data, project: 'work', id: 'oauth-night', archived: false });
+  assert.strictEqual((await routeSearch()).results[0].session, 'oauth-night', 'restored: found again');
 
   // As the app runs it: in the index's own process.
   const client = new IndexClient({ file: path.join(tmp, 'w2.json'), semanticFile: path.join(tmp, 's2.json'), dirs: [data, local] });

@@ -68,6 +68,28 @@ func (s *Store) flushAnalytics(tx *sql.Tx) error {
 	return nil
 }
 
+// deleteProjectAnalyticsLocked forgets a deleted project's analytics, written
+// and pending. Call with mu held.
+func (s *Store) deleteProjectAnalyticsLocked(uid, project string) error {
+	for k := range s.pendingSessions {
+		if k.user == uid && k.project == project {
+			delete(s.pendingSessions, k)
+		}
+	}
+	for k := range s.pendingDays {
+		if k.user == uid && k.project == project {
+			delete(s.pendingDays, k)
+		}
+	}
+	return s.inTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM project_sessions WHERE user_id = ? AND project = ?`, uid, project); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM usage_daily WHERE user_id = ? AND project = ?`, uid, project)
+		return err
+	})
+}
+
 type projectStats struct {
 	Name           string     `json:"name"`
 	CreatedAt      time.Time  `json:"createdAt"`

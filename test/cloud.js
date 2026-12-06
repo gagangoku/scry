@@ -295,6 +295,24 @@ async function until(fn, what, ms = 10000) {
   const l4 = JSON.stringify({ kind: 'prompt', prompt: 'after restart' });
   assert.strictEqual((await ingest([l4])).status, 200);
   await until(() => fs.readFileSync(local, 'utf8').endsWith(`${l4}\n`), 'sync after restart');
+
+  // Deleting a project from the app: the server drops it and its token,
+  // and its sessions leave this Mac; other projects are untouched
+  const scratch = await cloud.action('create-project', { name: 'scratch' });
+  const sendScratch = (line) => fetch(`${serverUrl}/ingest`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${scratch.token}`, 'x-project': 'scratch', 'x-session-id': 'tmp-1' },
+    body: e2e.encryptLine(e2e.parseToken(scratch.token).pub, 'scratch', 'tmp-1', line) + '\n',
+  });
+  assert.strictEqual((await sendScratch('{"kind":"prompt","prompt":"scratch work"}')).status, 200);
+  await until(() => fs.existsSync(path.join(dataDir, 'scratch', 'tmp-1.jsonl')), 'scratch synced');
+  const del = await fetch(`${uiUrl}/cloud/delete-project`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"scratch"}' });
+  assert.strictEqual(del.status, 200);
+  assert.ok(!fs.existsSync(path.join(dataDir, 'scratch')));
+  assert.strictEqual((await sendScratch('{"x":1}')).status, 401, 'the deleted project\'s token is refused');
+  assert.deepStrictEqual((await cloud.action('projects')).map((p) => p.name), ['work']);
+  assert.ok(fs.existsSync(local));
+  await assert.rejects(cloud.action('delete-project', { name: 'scratch' }), /no project/);
   // An expired access token is refreshed with the stored refresh token
   cloud.google = null;
   assert.match(await cloud.accessToken(), /^drive-access-r/);

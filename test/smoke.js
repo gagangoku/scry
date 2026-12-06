@@ -5,7 +5,7 @@ const path = require('path');
 const http = require('http');
 const {
   createIngestServer, searchJsonl, listProjects, listSessions, readSession,
-  createProject, rotateProjectToken, projectForToken, projectInfo,
+  createProject, rotateProjectToken, projectForToken, projectInfo, deleteProject, setArchived,
 } = require('../lib/core');
 
 function post(port, body, headers = {}) {
@@ -329,6 +329,48 @@ function post(port, body, headers = {}) {
   assert.strictEqual(JSON.parse(r.data).lines.length, 3);
   assert.strictEqual((await get('/session?project=work&id=missing')).status, 404);
   assert.strictEqual((await get('/session?project=..&id=s1')).status, 404);
+
+  // Archiving: hidden from the list and from search, listed on its own,
+  // still readable, and restorable
+  hits = JSON.parse((await get('/search?q=alpha')).data);
+  assert.ok(hits.some((h) => h.project === 'work' && h.session === 's1'));
+  r = await send('/sessions/archive', '{"project":"work","id":"s1"}', json);
+  assert.strictEqual(r.status, 200);
+  assert.ok(JSON.parse(r.data).archivedAt);
+  assert.strictEqual((await send('/sessions/archive', '{"project":"work","id":"nope"}', json)).status, 404);
+  assert.ok(!JSON.parse((await get('/sessions')).data).some((x) => x.id === 's1'));
+  r = JSON.parse((await get('/sessions?archived=1')).data);
+  assert.deepStrictEqual(r.map((x) => `${x.project}/${x.id}`), ['work/s1']);
+  assert.ok(r[0].archivedAt);
+  assert.deepStrictEqual(JSON.parse((await get('/sessions?project=personal&archived=1')).data), []);
+  assert.ok(JSON.parse((await get('/session?project=work&id=s1')).data).archivedAt);
+  hits = JSON.parse((await get('/search?q=alpha')).data);
+  assert.ok(!hits.some((h) => h.project === 'work' && h.session === 's1'), 'archived sessions are not searched');
+  hits = JSON.parse((await get('/search?q=alpha&project=work')).data);
+  assert.ok(!hits.some((h) => h.session === 's1'));
+  r = await send('/sessions/archive', '{"project":"work","id":"s1","archived":false}', json);
+  assert.strictEqual(JSON.parse(r.data).archivedAt, null);
+  assert.ok(JSON.parse((await get('/sessions')).data).some((x) => x.id === 's1'));
+  assert.deepStrictEqual(JSON.parse((await get('/sessions?archived=1')).data), []);
+  assert.ok(JSON.parse((await get('/search?q=alpha')).data).some((h) => h.session === 's1'));
+
+  // Deleting a project: its files, token and archive marks go
+  const doomed = createProject(dataDir, 'doomed');
+  fs.writeFileSync(path.join(dataDir, 'doomed', 'd1.jsonl'), '{"msg":"doomed words"}\n');
+  setArchived({ dataDir, project: 'doomed', id: 'd1' });
+  fs.mkdirSync(path.join(dataDir, '.undecryptable', 'doomed'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, '.undecryptable', 'doomed', 'd1.jsonl'), '{}\n');
+  assert.strictEqual((await send('/projects/delete', '{"name":"ghost"}', json)).status, 404);
+  assert.strictEqual((await send('/projects/delete', '{"name":"../work"}', json)).status, 400);
+  r = await send('/projects/delete', '{"name":"doomed"}', json);
+  assert.strictEqual(r.status, 200);
+  assert.ok(!fs.existsSync(path.join(dataDir, 'doomed')));
+  assert.ok(!fs.existsSync(path.join(dataDir, '.undecryptable', 'doomed')));
+  assert.strictEqual(projectForToken(dataDir, doomed.token), null);
+  assert.ok(!projectInfo(dataDir).some((p) => p.name === 'doomed'));
+  assert.deepStrictEqual(JSON.parse((await get('/sessions?archived=1')).data), []);
+  assert.strictEqual(JSON.parse((await get('/search?q=doomed%20words')).data).length, 0);
+  assert.throws(() => deleteProject(dataDir, 'claude-code-local', { 'claude-code-local': tmp }), (e) => e.status === 400);
   uiServer.close();
 
   // Without a landing page, / sends you to the app
