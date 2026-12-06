@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,6 +114,80 @@ func (s *Server) spoolSegments(uid string) []Segment {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// spoolDropProject removes a deleted project's records from every spool file
+// of the user (the active one and sealed segments), so they never reach the
+// Mac. Each file is rewritten to a temporary file and renamed over the old
+// one; a segment left empty is deleted (ids only grow, so it is not reused).
+// Call with the store lock held. Answers the number of records dropped.
+func (s *Server) spoolDropProject(uid, project string) (int, error) {
+	dir := s.spoolDir(uid)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	dropped := 0
+	var firstErr error
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		n, err := s.dropProjectFromFile(uid, filepath.Join(dir, e.Name()), project, e.Name() != "active.jsonl")
+		dropped += n
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return dropped, firstErr
+}
+
+func (s *Server) dropProjectFromFile(uid, file, project string, sealed bool) (int, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return 0, err
+	}
+	var keep bytes.Buffer
+	dropped := 0
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var rec struct {
+			Project string `json:"project"`
+		}
+		if json.Unmarshal(line, &rec) == nil && rec.Project == project {
+			dropped++
+			continue
+		}
+		keep.Write(line)
+		keep.WriteByte('\n')
+	}
+	if dropped == 0 {
+		return 0, nil
+	}
+	if keep.Len() == 0 && sealed {
+		if err := os.Remove(file); err != nil {
+			return 0, err
+		}
+	} else {
+		tmp := file + ".tmp"
+		if err := os.WriteFile(tmp, keep.Bytes(), 0o600); err != nil {
+			return 0, err
+		}
+		if err := os.Rename(tmp, file); err != nil {
+			os.Remove(tmp)
+			return 0, err
+		}
+	}
+	s.spoolBytes[uid] -= int64(len(data) - keep.Len())
+	if s.spoolBytes[uid] < 0 {
+		s.spoolBytes[uid] = s.spoolBytesFromDisk(uid)
+	}
+	return dropped, nil
 }
 
 // waitChan answers a channel closed on the user's next ingest (long-poll).
