@@ -693,7 +693,19 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 // POST /sync/pull[?wait=<seconds>]: seals what has arrived and lists the
 // segments waiting for this user. With wait, holds the request (long poll)
 // until something arrives or the wait ends, so the app syncs within moments.
+//
+// Body {applied}: the highest segment id this Mac has applied. The Mac skips
+// (and acks, which deletes) any id at or below it, so the next segment is
+// numbered above it even when the server's counter is lower (the database
+// was reset or restored from a backup): otherwise new sessions would be
+// deleted here without ever reaching the Mac.
 func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, u *User) {
+	var body struct {
+		Applied int64 `json:"applied"`
+	}
+	if r.ContentLength != 0 && !readJSON(w, r, &body) {
+		return
+	}
 	wait, _ := strconv.Atoi(r.URL.Query().Get("wait"))
 	maxWait := s.cfg.LongPoll
 	if d := time.Duration(wait) * time.Second; d < maxWait {
@@ -702,7 +714,7 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, u *User) {
 	deadline := time.Now().Add(maxWait)
 	for {
 		s.store.mu.Lock()
-		err := s.spoolSeal(u)
+		err := s.spoolSeal(u, body.Applied)
 		segs := s.spoolSegments(u.ID)
 		now := time.Now().UTC()
 		u.LastSyncAt = &now

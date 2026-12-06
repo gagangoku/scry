@@ -91,6 +91,8 @@ app.whenReady().then(async () => {
   console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}`);
   if (!CONFIG.GOOGLE_CLIENT_ID) console.error('scry: this build has no Google client ID: sign-in, sync and backups are off');
   const appDir = app.getPath('userData');
+  console.log(`scry: sessions in ${CONFIG.DATA_DIR}, app state (sync.json, account.json) in ${appDir}`);
+  process.on('unhandledRejection', (err) => console.error('scry: unhandled rejection:', err));
   // The search index covers synced sessions and Claude Code's own transcripts.
   // It runs in its own process: loading, building and saving it takes seconds
   // to minutes on a large ~/.claude/projects, and on this process that froze
