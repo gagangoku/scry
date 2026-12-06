@@ -121,6 +121,8 @@ func (s *Server) routes() {
 		})
 	}
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { s.sendFile(w, "index.html", "no-cache") })
+	m.HandleFunc("GET /terms", func(w http.ResponseWriter, r *http.Request) { s.sendFile(w, "terms.html", "no-cache") })
+	m.HandleFunc("GET /privacy", func(w http.ResponseWriter, r *http.Request) { s.sendFile(w, "privacy.html", "no-cache") })
 	m.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) { s.sendFile(w, "account.html", "no-store") })
 	m.HandleFunc("GET /app/", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/app", http.StatusMovedPermanently)
