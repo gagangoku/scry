@@ -3,8 +3,14 @@
 # www redirects permanently to usescry.com: Google sign-in only accepts the
 # origins registered for the OAuth client (https://usescry.com), and the
 # session cookie belongs to one host, so the app must have one address.
-# The Middleware is Traefik's CRD (traefik.io/v1alpha1, Traefik v2.10+ and
-# v3; older Traefik v2 uses traefik.containo.us/v1alpha1).
+# http:// redirects to https:// the same way: sign-in only works over https
+# (the registered origin, and the session cookie is Secure). Let's Encrypt
+# HTTP-01 challenges are unaffected: cert-manager answers them on its own
+# temporary ingress, which does not use these middlewares.
+# The Middlewares are Traefik's CRD (traefik.io/v1alpha1, Traefik v2.10+ and
+# v3; older Traefik v2 uses traefik.containo.us/v1alpha1). Check they took
+# effect: curl -sI http://usescry.com/app and https://www.usescry.com/app
+# should both answer 301/308 to https://usescry.com/app.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -16,6 +22,16 @@ spec:
     replacement: https://usescry.com/${1}
     permanent: true
 ---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https
+  namespace: default
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -23,7 +39,8 @@ metadata:
   namespace: default
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
-    traefik.ingress.kubernetes.io/router.middlewares: default-redirect-www@kubernetescrd
+    # https first, then www -> apex (each is a no-op when it does not apply).
+    traefik.ingress.kubernetes.io/router.middlewares: default-redirect-https@kubernetescrd,default-redirect-www@kubernetescrd
 spec:
   ingressClassName: traefik
   tls:
