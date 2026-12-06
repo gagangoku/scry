@@ -596,6 +596,21 @@ func TestSegmentIDsOnlyGrow(t *testing.T) {
 	}
 }
 
+// A Mac that has applied segments up to 7 (the server's counter was reset
+// since) gets new lines numbered above 7, which it does not skip.
+func TestSegmentIDsAboveApplied(t *testing.T) {
+	f := newFixture(t, nil)
+	f.signIn("1", "a@x.com")
+	tok := f.newProject("1", "a@x.com", "p")
+	dev := f.device("1", "a@x.com")
+	f.ingest(tok, "p", "s", `{"n":1}`)
+	r := f.do("POST", "/sync/pull", map[string]any{"applied": 7}, dev)
+	expect(t, r.status, 200, "pull")
+	segs := r.json["segments"].([]any)
+	expect(t, len(segs), 1, "one segment")
+	expect(t, int64(segs[0].(map[string]any)["id"].(float64)), int64(8), "above applied")
+}
+
 // Users, projects, subscriptions and sessions are rows in scry.db, written
 // through on change; usage counters reach it on Flush.
 func TestDatabase(t *testing.T) {

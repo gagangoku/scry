@@ -63,14 +63,18 @@ func (s *Server) spoolAppend(uid string, data []byte) error {
 // Call with the store lock held (it bumps u.NextSegment). Segment ids must
 // only ever grow: the Mac skips ids it has already applied, so a reused id
 // would be acked and deleted unread. So the new id is above every segment
-// on disk, and is saved to the database before the rename.
-func (s *Server) spoolSeal(u *User) error {
+// on disk and above `applied` (the highest id the Mac says it has applied),
+// and is saved to the database before the rename.
+func (s *Server) spoolSeal(u *User, applied int64) error {
 	active := filepath.Join(s.spoolDir(u.ID), "active.jsonl")
 	info, err := os.Stat(active)
 	if err != nil || info.Size() == 0 {
 		return nil
 	}
 	next := u.NextSegment + 1
+	if applied >= next {
+		next = applied + 1
+	}
 	for _, seg := range s.spoolSegments(u.ID) {
 		if seg.ID >= next {
 			next = seg.ID + 1
