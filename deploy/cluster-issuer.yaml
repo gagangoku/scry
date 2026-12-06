@@ -8,7 +8,7 @@ metadata:
 spec:
   acme:
     server: https://acme-v02.api.letsencrypt.org/directory
-    email: YOUR_EMAIL
+    email: gagan@supergroup.ai
     privateKeySecretRef:
       name: letsencrypt-prod-account-key
     solvers:
