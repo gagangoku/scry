@@ -22,6 +22,10 @@ jobs:
         with:
           node-version: 22
 
+      # Smart search's tests run with its model. --ignore-scripts skips
+      # downloading Electron, which the tests do not need.
+      - run: npm ci --ignore-scripts && npm run fetch-model
+
       # The desktop app's tests, including the end-to-end sync test against the Go server.
       - run: npm test
 

@@ -243,6 +243,19 @@
     .hit .loc { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .hit .snippet { font-size: 12.5px; white-space: pre-wrap; word-break: break-all; margin-top: 4px; }
     mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+    /* Smart search: Smart | Exact in the search box, and session results */
+    .mode { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .mode button { border: 0; background: transparent; color: var(--faint); font-size: 11.5px; padding: 3px 8px; cursor: pointer; }
+    .mode button.on { background: var(--accent); color: #fff; }
+    .smart-hit .title { font-weight: 600; font-size: 14px; margin: 4px 0 2px; overflow-wrap: anywhere; }
+    .smart-hit .when { font-size: 12px; color: var(--muted); }
+    .smart-hit .snippet { word-break: normal; overflow-wrap: anywhere; font-family: inherit; color: var(--muted); }
+    .smart-hit .snippet .who { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
+    .smart-hit .fit { margin-left: auto; width: 46px; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; flex: none; }
+    .smart-hit .fit > i { display: block; height: 100%; background: var(--accent); }
+    .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+    .understood .chip { font-weight: 500; }
+    .results-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
 
     /* Project dialog */
     dialog {
@@ -411,7 +424,11 @@
     </button>
     <label class="search">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="q" placeholder="Search transcripts…" autocomplete="off" />
+      <input id="q" placeholder="Describe a session: “the login bug, last week, late at night”" autocomplete="off" />
+      <span class="mode" role="group" aria-label="Search mode">
+        <button type="button" id="mode-smart" title="Smart: describe what you worked on and when, in your own words. Matches meaning and synonyms, and times like “last week” or “late at night”.">Smart</button>
+        <button type="button" id="mode-exact" title="Exact: lines that contain the text, as typed (case-insensitive).">Exact</button>
+      </span>
       <kbd class="hide-sm">/</kbd>
     </label>
     <div class="spacer"></div>
@@ -491,6 +508,7 @@
       sessions: (project) => getJson('sessions?' + projParam(project)),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
+      smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
     };
 
     const $ = (id) => document.getElementById(id);
@@ -1080,6 +1098,7 @@
         showSession(h.get('p') || '', h.get('s'), h.get('l') ? Number(h.get('l')) : null);
       } else if (h.has('q')) {
         qInput.value = h.get('q');
+        setMode(h.get('m') === 'exact' ? 'exact' : 'smart', false);
         showSearch(h.get('q'));
       } else {
         current = null;
@@ -1321,8 +1340,115 @@
       return frag;
     }
 
+    // Smart (natural language, the default) or exact (substring) search;
+    // remembered, and in the URL as m=exact.
+    let searchMode = store.get('scry.searchMode') === 'exact' ? 'exact' : 'smart';
+    function setMode(mode, remember = true) {
+      searchMode = mode;
+      if (remember) store.set('scry.searchMode', mode);
+      $('mode-smart').classList.toggle('on', mode === 'smart');
+      $('mode-exact').classList.toggle('on', mode === 'exact');
+      qInput.placeholder = mode === 'smart'
+        ? 'Describe a session: “the login bug, last week, late at night”'
+        : 'Search transcripts for exact text…';
+    }
+
     let searchSeq = 0;
-    async function showSearch(query) {
+    function showSearch(query) {
+      return searchMode === 'smart' ? showSmartSearch(query) : showExactSearch(query);
+    }
+
+    // Words of the understood topic, to highlight in snippets.
+    function highlightWords(text, words) {
+      const frag = document.createDocumentFragment();
+      const ws = words.filter((w) => w.length > 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      if (!ws.length) { frag.append(text); return frag; }
+      const re = new RegExp(`\\b(${ws.join('|')})\\w*`, 'gi');
+      let pos = 0;
+      for (const m of text.matchAll(re)) {
+        frag.append(text.slice(pos, m.index), el('mark', {}, m[0]));
+        pos = m.index + m[0].length;
+      }
+      frag.append(text.slice(pos));
+      return frag;
+    }
+
+    // When a session was active (the part that fits the query's times).
+    function fmtSpan(from, to) {
+      if (!from) return '';
+      const a = new Date(from);
+      const b = new Date(to || from);
+      const sameDay = a.toDateString() === b.toDateString();
+      const day = a.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', ...(a.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+      if (b - a < 60 * 1000) return `${day}, ${fmtTime(from)}`;
+      if (sameDay || b - a < 12 * 3600 * 1000) return `${day}, ${fmtTime(from)} – ${fmtTime(to)}`;
+      return `${day} – ${b.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`;
+    }
+
+    async function showSmartSearch(query) {
+      current = null;
+      document.body.classList.add('viewing');
+      renderList();
+      const seq = ++searchSeq;
+      content.innerHTML = '';
+      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      content.append(el('div', { id: 'scroller' }, wrap));
+      let r;
+      try {
+        r = await scry.smart(query, selectedProject());
+      } catch (err) {
+        if (seq !== searchSeq) return;
+        // No smart index (an old app process, or it failed): exact search.
+        if (/not available|smart search is off/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
+        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        return;
+      }
+      if (seq !== searchSeq) return;
+      const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
+      const n = r.results.length;
+      wrap.firstChild.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
+      const q = r.query || { topic: '', labels: [] };
+      wrap.append(el('div', { className: 'understood' },
+        'Looking for',
+        q.topic ? el('span', { className: 'chip' }, `“${q.topic}”`) : el('span', { className: 'chip none' }, 'any topic'),
+        q.labels.length ? [' · ', ...q.labels.map((l) => el('span', { className: 'chip repo' }, l))] : null,
+      ));
+      const st = r.status;
+      if (st && q.topic) {
+        let note = '';
+        if (st.model === 'indexing') note = `Still reading sessions for meaning: ${Math.floor((100 * st.embedded) / Math.max(1, st.chunks))}% done. Until then, sessions not yet read match by their words.`;
+        else if (st.model === 'missing' || st.model === 'error') note = 'The search model is not available in this build: matching words (with synonyms) and times only.';
+        if (note) wrap.append(el('div', { className: 'results-note' }, note));
+      }
+      if (!n) {
+        wrap.append(el('div', { className: 'results-note' }, 'Nothing matched. Try fewer details, another way of saying it, or Exact search.'));
+        return;
+      }
+      const words = (q.topic || '').split(/\s+/);
+      const top = r.results[0].score || 1;
+      for (const h of r.results) {
+        wrap.append(el('button', {
+          className: 'hit smart-hit',
+          title: `Relevance ${h.score} (topic ${h.topicScore}, time ${h.timeScore})`,
+          onclick: () => openSession(h.project, h.session, h.line),
+        },
+          el('div', { className: 'loc' },
+            projectChip(h.project),
+            (h.repos || []).map((x) => repoChip(x, false)),
+            el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
+            el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
+          ),
+          el('div', { className: 'title' }, h.title || h.session),
+          h.snippet && h.snippet !== h.title
+            ? el('div', { className: 'snippet' },
+              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : 'Claude:'),
+              highlightWords(h.snippet, words))
+            : null,
+        ));
+      }
+    }
+
+    async function showExactSearch(query) {
       current = null;
       document.body.classList.add('viewing');
       renderList();
@@ -1358,7 +1484,7 @@
     function runSearch() {
       const query = qInput.value.trim();
       if (!query) return;
-      setHash({ q: query });
+      setHash(searchMode === 'exact' ? { q: query, m: 'exact' } : { q: query });
       route();
     }
 
@@ -1367,6 +1493,14 @@
       if (e.key === 'Enter') runSearch();
       if (e.key === 'Escape') { qInput.value = ''; qInput.blur(); }
     });
+    setMode(searchMode, false);
+    for (const mode of ['smart', 'exact']) {
+      $(`mode-${mode}`).addEventListener('click', (e) => {
+        e.preventDefault();
+        setMode(mode);
+        if (qInput.value.trim()) runSearch(); else qInput.focus();
+      });
+    }
     filterInput.addEventListener('input', renderList);
     $('new-project').addEventListener('click', newProjectDialog);
     $('token-btn').addEventListener('click', tokenDialog);

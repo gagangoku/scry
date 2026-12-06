@@ -145,6 +145,7 @@ cross-site form cannot drive them.
 
 ```bash
 npm install
+npm run fetch-model   # smart search's model, once (about 34 MB)
 npm start
 ```
 
@@ -279,10 +280,60 @@ electron-builder's `CSC_LINK`/`APPLE_ID` secrets in the workflow, in place of
   `repos: [{ name, url, branch? }]` (`[]` when unknown). Sessions logged before
   the plugin sent `repos` show none. The sidebar filter matches repo names and
   branches.
-- **Search** (`/` to focus): case-insensitive substring match. With **All
-  projects** it covers every synced session and `~/.claude/projects/`; with
-  one project, only that project. A local word index (below) narrows which
-  files are read. Clicking a hit opens the session scrolled to that line.
+- **Search** (`/` to focus) has two modes, switched in the search box and
+  remembered. Both cover every synced session and `~/.claude/projects/` with
+  **All projects**, or only the chosen project.
+  - **Smart** (the default): describe the session in your own words, e.g.
+    *"i was working on the login feature sometime last week, it was late at
+    night"*. Results are sessions, best match first, each with when it was
+    active and the passage that matched; clicking opens the session at it.
+    The header shows what was understood (the topic, and times as chips).
+    See **Smart search** below.
+  - **Exact**: case-insensitive substring match over lines. A local word
+    index (below) narrows which files are read. Clicking a hit opens the
+    session scrolled to that line.
+
+### Smart search
+
+Runs entirely on the Mac, in the search index's process
+([`lib/index-process.js`](lib/index-process.js)); nothing leaves the machine.
+
+- **Understanding the query** ([`lib/nlq.js`](lib/nlq.js), rules, no model):
+  dates (*today, yesterday, last night, 3 days ago, a couple of weeks ago,
+  last/this week, the week before last, early last month, in march, dec 3,
+  on tuesday, last weekend, recently, the other day, 2026-11-30*), times of
+  day on the local clock (*late at night, around midnight, in the small
+  hours, early morning, morning, around noon, afternoon, after work,
+  evening, at night, around 3pm*), *on a weekend / weekday*, and filler (*i
+  was working on, find the session where, sometime, i think*). What is
+  left is the topic.
+- **Matching the topic** ([`lib/semantic.js`](lib/semantic.js)): each
+  session's prompts, the start of each answer and Claude Code's summaries are
+  embedded with **bge-small-en-v1.5** (BAAI, 33M parameters, int8 ONNX, about
+  34 MB), shipped inside the app ([`lib/embedder.js`](lib/embedder.js): BERT
+  WordPiece in JavaScript, onnxruntime-web's WebAssembly build, one binary
+  for Apple Silicon and Intel). Similar meanings score high without shared
+  words (*payments* finds a Stripe Checkout session, *the app crashed* an
+  unhandled exception). That is blended with a word match from the word
+  index that counts synonyms from a list of coding vocabulary
+  ([`lib/synonyms.js`](lib/synonyms.js): *auth/login/OAuth/sign-in*,
+  *bug/error/regression*, *deploy/release/ship*, ...), weighted by how rare
+  the word is. Subagent transcripts count for their session.
+- **Matching the times**: a session fits by the minutes it was active.
+  Times are soft: a session just outside *last week*, or at 9pm for *late at
+  night*, ranks lower but still shows, as does the right topic at another
+  time.
+- **Index**: `smart-index.json` in the app's data folder (prompts and
+  answer starts up to 700 characters, int8 vectors, active minutes),
+  incremental like the word index. On first launch it embeds every session
+  in the background, newest first, on at most half the cores (4 threads);
+  until a session is embedded it matches by words and times, and the results
+  say how far along it is. A change of model re-embeds.
+- **The model** is fetched at build time by `npm run fetch-model`
+  ([`scripts/fetch-model.js`](scripts/fetch-model.js): pinned Hugging Face
+  revision, SHA-256 checked) into `models/` (git-ignored). Without it (a
+  checkout that did not run it) smart search works on words and times only.
+  The app packages only the three onnxruntime-web files it loads.
 
 Port, data directory, local projects, the server URL and the Google client
 are set in `CONFIG` at the top of `main.js`.

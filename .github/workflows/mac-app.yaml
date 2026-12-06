@@ -75,6 +75,10 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building Scry $VERSION (published: ${CURRENT:-none})"
 
+      # Smart search's model (about 34 MB), pinned and checksummed; packaged
+      # into the app from models/, so users' Macs download nothing.
+      - run: npm run fetch-model
+
       - run: npm test
 
       # Without the Google client the app cannot sign in, sync or create
