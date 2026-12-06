@@ -77,6 +77,18 @@ jobs:
 
       - run: npm test
 
+      # Without the Google client the app cannot sign in, sync or create
+      # projects on the server (build 4 shipped like that): refuse to build.
+      - name: Check the Google sign-in secrets
+        env:
+          CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ]; then
+            echo "::error::Set the GOOGLE_DESKTOP_CLIENT_ID and GOOGLE_DESKTOP_CLIENT_SECRET repository secrets (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
       # Stamped into the app: GET /version, the header badge, About Scry.
       - name: Write build-info.json
         run: |

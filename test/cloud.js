@@ -314,6 +314,48 @@ async function until(fn, what, ms = 10000) {
   assert.strictEqual(sc.running, false);
   assert.strictEqual(policy.minimum, '2.0.0');
 
+  // The server's segment counter went back (its database was reset) while
+  // this Mac had applied and acked up to 5: segment 1 is new lines, not a
+  // repeat, so it is applied (before, it was acked and deleted unread). Each
+  // pull tells the server what was applied.
+  {
+    const dd = path.join(tmp, 'reset-data');
+    const stateFile = path.join(tmp, 'sync-reset.json');
+    fs.writeFileSync(stateFile, JSON.stringify({ lastApplied: 5, lastAcked: 5 }));
+    const pulls = [];
+    const acked = [];
+    let served = false;
+    const fake = async (url, opts) => {
+      const u = new URL(url);
+      if (u.pathname === '/sync/pull') {
+        pulls.push(JSON.parse(opts.body));
+        const segments = served ? [] : [{ id: 1, size: 10 }];
+        return new Response(JSON.stringify({ segments }), { status: 200 });
+      }
+      if (u.pathname === '/sync/segment') {
+        return new Response(JSON.stringify({ project: 'p', session: 's1', line: '{"n":1}' }) + '\n', { status: 200 });
+      }
+      if (u.pathname === '/sync/ack') {
+        served = true;
+        acked.push(...JSON.parse(opts.body).ids);
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    };
+    const rc = new SyncClient({ serverUrl: 'http://x', dataDir: dd, stateFile, getToken: () => 'scryd_x', fetchImpl: fake });
+    const r = await rc.syncOnce();
+    assert.deepStrictEqual(r, { lines: 1, segments: 1 });
+    assert.strictEqual(fs.readFileSync(path.join(dd, 'p', 's1.jsonl'), 'utf8'), '{"n":1}\n');
+    assert.deepStrictEqual(pulls[0], { applied: 5 });
+    assert.deepStrictEqual(acked, [1]);
+    // Applied but not acked (quit in between) is still skipped
+    fs.writeFileSync(stateFile, JSON.stringify({ lastApplied: 1, lastAcked: 0 }));
+    served = false;
+    const rc2 = new SyncClient({ serverUrl: 'http://x', dataDir: dd, stateFile, getToken: () => 'scryd_x', fetchImpl: fake });
+    assert.deepStrictEqual(await rc2.syncOnce(), { lines: 0, segments: 1 });
+    assert.strictEqual(fs.readFileSync(path.join(dd, 'p', 's1.jsonl'), 'utf8'), '{"n":1}\n', 'not appended twice');
+  }
+
   cloud.stop();
   for (const s of [ui, google, drive]) s.close();
   proc.kill();
