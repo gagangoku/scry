@@ -441,7 +441,7 @@
 </head>
 <body>
   <header>
-    <a class="brand" href="/" title="Scry home"><div class="orb"></div>Scry</a>
+    <a class="brand" href="/app" id="home" title="Scry home"><div class="orb"></div>Scry</a>
     <div class="select-wrap">
       <select id="project" title="Project"></select>
     </div>
@@ -1991,6 +1991,16 @@
       }
     });
     window.addEventListener('popstate', route);
+    // The Scry orb goes home (no session, no search) in place, without
+    // reloading the page; Back returns to where you were.
+    $('home').addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      qInput.value = '';
+      setHash({});
+      route();
+      $('content').scrollTop = 0;
+    });
     // ---------- auto refresh (every 5 seconds) ----------
     // Session list, the open session, projects and the account, while the
     // window is visible. The header shows what is happening.
