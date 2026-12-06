@@ -34,7 +34,7 @@ These steps are per environment. Repeat them for each environment that should lo
 ## Install locally
 
 ```bash
-claude --plugin-dir /path/to/hotwheels/claude-chat-logger
+claude --plugin-dir /path/to/scry/claude-chat-logger
 ```
 
 Or set `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`.

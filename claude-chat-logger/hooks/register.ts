@@ -12,7 +12,7 @@ import type { EngineInterface, Register } from 'claude-code'
 const LOG = '$HOME/.claude/chat-log.jsonl'
 
 // HTTP ingestion is driven by three environment variables:
-// SCRY_INGEST_URL — the scry ingest endpoint (hotwheels/scry), e.g.
+// SCRY_INGEST_URL — the scry ingest endpoint (https://usescry.com), e.g.
 //   https://usescry.com/ingest. Unset: no HTTP ingestion, local file only.
 // SCRY_INGEST_TOKEN — the project's token from scry (New project / Token),
 //   sent as Authorization: Bearer <token>.

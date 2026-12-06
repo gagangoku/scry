@@ -11,7 +11,12 @@
   <meta name="theme-color" content="#0b0d12" />
   <meta property="og:title" content="Scry: search every Claude Code session" />
   <meta property="og:description" content="Every prompt, response and tool call from Claude Code, captured, synced to your Mac and searchable." />
-  <meta property="og:image" content="/apple-touch-icon.png" />
+  <meta property="og:image" content="https://usescry.com/apple-touch-icon.png" />
+  <meta property="og:url" content="https://usescry.com/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Scry" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="canonical" href="https://usescry.com/" />
   <style>
     :root {
       --bg: #0b0d12;
@@ -450,7 +455,7 @@
               <div class="code-h"><span>Scry app</span><a class="copy" href="/app" style="text-decoration:none">Open app</a></div>
               <pre><span class="c-c"># Project</span>   <span class="c-s">work</span>
 <span class="c-c"># Token</span>     <span class="c-v">scry_••••••••••••••••••••••••</span>
-<span class="c-c"># Ingest</span>    <span data-origin>https://scry.example.com</span>/ingest</pre>
+<span class="c-c"># Ingest</span>    <span data-origin>https://usescry.com</span>/ingest</pre>
             </div>
           </div>
           <div class="step reveal">
@@ -463,7 +468,7 @@
               <div class="code-h"><span>setup script</span><button class="copy" type="button" data-copy="setup">Copy</button></div>
               <pre id="setup"><span class="c-k">mkdir</span> -p ~/.claude-plugins && <span class="c-k">cd</span> ~/.claude-plugins
 <span class="c-k">rm</span> -rf chat-logger claude-chat-logger
-<span class="c-k">curl</span> -fsSL <span class="c-s"><span data-origin>https://scry.example.com</span>/plugin</span> | <span class="c-k">tar</span> -xz
+<span class="c-k">curl</span> -fsSL <span class="c-s"><span data-origin>https://usescry.com</span>/plugin</span> | <span class="c-k">tar</span> -xz
 <span class="c-k">mv</span> claude-chat-logger chat-logger</pre>
             </div>
           </div>
@@ -476,7 +481,7 @@
             <div class="code">
               <div class="code-h"><span>environment</span><button class="copy" type="button" data-copy="envvars">Copy</button></div>
               <pre id="envvars"><span class="c-v">CLAUDE_CODE_PLUGIN_DIRS</span>=~/.claude-plugins/chat-logger
-<span class="c-v">SCRY_INGEST_URL</span>=<span data-origin>https://scry.example.com</span>/ingest
+<span class="c-v">SCRY_INGEST_URL</span>=<span data-origin>https://usescry.com</span>/ingest
 <span class="c-v">SCRY_PROJECT</span>=work
 <span class="c-v">SCRY_INGEST_TOKEN</span>=scry_…</pre>
             </div>

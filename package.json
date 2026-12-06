@@ -10,7 +10,7 @@
     "dist:mac": "electron-builder --mac --arm64 --x64 --publish never"
   },
   "build": {
-    "appId": "ai.teltrix.scry",
+    "appId": "com.usescry.scry",
     "productName": "Scry",
     "directories": {
       "buildResources": "build",

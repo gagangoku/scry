@@ -93,8 +93,8 @@ A `state.json` from earlier versions is imported on first start and renamed
 `scry-server backup <scry.db> <copy.db>` writes a consistent copy of the live
 database (`VACUUM INTO`, then an integrity check). In Kubernetes the
 `scry-db-backup` CronJob runs it every 6 hours and uploads the copy to Google
-Cloud Storage; `deploy/hetzner.yaml` has the bucket, service account and
-restore steps.
+Cloud Storage (`deploy/backup-gcs.yaml`); the header of
+`deploy/hetzner.yaml` has the bucket, service account and restore steps.
 
 ### Routes
 
@@ -349,7 +349,12 @@ The `Dockerfile` builds the Go server into a static binary on distroless
 `.github/workflows/docker.yaml` runs the Go tests and the app's tests, then
 pushes `teltrix/scry:latest` and `:<sha>` on every push to `master`.
 `deploy/hetzner.yaml` runs it on Kubernetes behind Traefik at
-`usescry.com`; its header lists the `scry-env` secret's keys.
+`https://usescry.com`; its header lists the `scry-env` secret's keys and the
+apply order of the other manifests: `deploy/scry-ingress.yaml` (TLS for
+`usescry.com` and `www.usescry.com`, with `www` redirected to the apex, since
+Google sign-in and the session cookie need one origin),
+`deploy/cluster-issuer.yaml` (Let's Encrypt via cert-manager; set its email)
+and `deploy/backup-gcs.yaml` (the database backup).
 
 Setup:
 

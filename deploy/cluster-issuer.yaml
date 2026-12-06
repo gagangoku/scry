@@ -1,3 +1,6 @@
+# Let's Encrypt (production) for cert-manager, answering HTTP-01 challenges
+# through Traefik. Replace YOUR_EMAIL with an address that should get
+# certificate expiry warnings before applying.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:

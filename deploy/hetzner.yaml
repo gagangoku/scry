@@ -1,5 +1,11 @@
-# scry on the Hetzner k8s cluster (Traefik ingress).
+# scry on the Hetzner k8s cluster, at https://usescry.com (Traefik ingress).
 # Ingested sessions live on the scry-data PersistentVolumeClaim at /data.
+#
+# The manifests:
+#   deploy/hetzner.yaml         the volume, the server (Deployment) and its Service
+#   deploy/scry-ingress.yaml    usescry.com (and www, redirected to it) with TLS
+#   deploy/cluster-issuer.yaml  Let's Encrypt for cert-manager (set your email)
+#   deploy/backup-gcs.yaml      the database backup to GCS, every 6 hours
 #
 # Build and push (CI does this on every push to master, see
 # .github/workflows/docker.yaml):
@@ -26,8 +32,8 @@
 # user, deleted once synced), so it stays small. A state.json from earlier
 # versions is imported into scry.db on first start.
 #
-# Database backups to Google Cloud Storage (the scry-db-backup CronJob
-# below, every 6 hours): create a bucket and a service account that can
+# Database backups to Google Cloud Storage (the scry-db-backup CronJob in
+# deploy/backup-gcs.yaml, every 6 hours): create a bucket and a service account that can
 # write to it, then the secret:
 #   gcloud storage buckets create gs://<bucket> --location=<region>
 #   gcloud iam service-accounts create scry-backup
@@ -49,13 +55,17 @@
 # Data from the old Node server (/data/<project>/*.jsonl) is not read by the
 # Go server; copy it to a Mac's ~/.jsonl-sessions/ to keep it.
 #
-# Deploy / update:
+# Deploy / update (cert-manager and Traefik installed on the cluster, and
+# DNS A records for usescry.com and www.usescry.com pointing at it):
+#   kubectl apply -f deploy/cluster-issuer.yaml
 #   kubectl apply -f deploy/hetzner.yaml
+#   kubectl apply -f deploy/scry-ingress.yaml
+#   kubectl apply -f deploy/backup-gcs.yaml
 #   (Keel rolls out each new :latest pushed by CI)
 #
 # Senders (claude-chat-logger) then use:
 #   SCRY_INGEST_URL=https://usescry.com/ingest
-#   SCRY_PROJECT=<a project created at https://usescry.com/app or in the Mac app>
+#   SCRY_PROJECT=<a project created in the Scry Mac app (New project)>
 #   SCRY_INGEST_TOKEN=<that project's token, shown when it is created>
 # and cloud setup scripts download the plugin from https://usescry.com/plugin.
 ---
