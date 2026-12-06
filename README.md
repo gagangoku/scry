@@ -176,10 +176,10 @@ dependencies), storing sessions in the `/data` volume.
 and `:<sha>` to Docker Hub on every push to `master` (needs the
 `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets).
 `deploy/hetzner.yaml` runs it on Kubernetes behind Traefik at
-`scry.teltrix.ai`, with a 10Gi PersistentVolumeClaim and Keel rolling out each
-new `:latest`; its header lists the secret and apply steps. Point senders at
-`https://scry.teltrix.ai/ingest` and setup scripts at
-`https://scry.teltrix.ai/plugin`.
+`usescry.com` and `www.usescry.com` (`scry.teltrix.ai` still serves too),
+with a 10Gi PersistentVolumeClaim and Keel rolling out each new `:latest`; its header lists the secret and apply steps. Point senders at
+`https://usescry.com/ingest` and setup scripts at
+`https://usescry.com/plugin`.
 
 ## Test
 

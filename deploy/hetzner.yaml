@@ -18,15 +18,21 @@
 # /healthz stay unauthenticated. A SCRY_INGEST_TOKEN key left in an older
 # scry-env secret is ignored.
 #
+# TLS for usescry.com (scry-ingress-usescry below) needs its own certificate
+# in a secret named secret-usescry, for usescry.com and www.usescry.com:
+#   kubectl create secret tls secret-usescry --cert=fullchain.pem --key=privkey.pem
+# It is a separate Ingress so a missing or expired usescry.com certificate
+# cannot affect scry.teltrix.ai, which keeps serving on the teltrix secret.
+#
 # Deploy / update:
 #   kubectl apply -f deploy/hetzner.yaml
 #   (Keel rolls out each new :latest pushed by CI)
 #
 # Senders (claude-chat-logger) then use:
-#   SCRY_INGEST_URL=https://scry.teltrix.ai/ingest
+#   SCRY_INGEST_URL=https://usescry.com/ingest
 #   SCRY_PROJECT=<project created in the UI, e.g. one per Claude account>
 #   SCRY_INGEST_TOKEN=<that project's token, shown when it is created>
-# and cloud setup scripts download the plugin from https://scry.teltrix.ai/plugin.
+# and cloud setup scripts download the plugin from https://usescry.com/plugin.
 ---
 kind: PersistentVolumeClaim
 apiVersion: v1
@@ -155,6 +161,39 @@ spec:
   ingressClassName: traefik
   rules:
     - host: scry.teltrix.ai
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
+---
+kind: Ingress
+apiVersion: networking.k8s.io/v1
+metadata:
+  name: scry-ingress-usescry
+spec:
+  tls:
+    - hosts:
+        - usescry.com
+        - www.usescry.com
+      secretName: secret-usescry
+  ingressClassName: traefik
+  rules:
+    - host: usescry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
+    - host: www.usescry.com
       http:
         paths:
           - path: /
