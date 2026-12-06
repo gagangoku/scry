@@ -1,32 +1,87 @@
-# scry on the Hetzner k8s cluster (Traefik ingress).
+# scry on the Hetzner k8s cluster, at https://usescry.com (Traefik ingress).
 # Ingested sessions live on the scry-data PersistentVolumeClaim at /data.
+#
+# The manifests:
+#   deploy/hetzner.yaml         the volume, the server (Deployment) and its Service
+#   deploy/scry-ingress.yaml    usescry.com (and www, redirected to it) with TLS
+#   deploy/cluster-issuer.yaml  Let's Encrypt for cert-manager (set your email)
+#   deploy/backup-gcs.yaml      the database backup to GCS, every 6 hours
 #
 # Build and push (CI does this on every push to master, see
 # .github/workflows/docker.yaml):
 #   docker build --platform linux/amd64 -t teltrix/scry:latest .
 #   docker push teltrix/scry:latest
 #
-# Create the app secret once (never commit real values):
+# Create the app secret once (never commit real values). Every key in it
+# reaches the container; SCRY_GOOGLE_CLIENT_ID is required.
 #   kubectl create secret generic scry-env \
-#     --from-literal=SCRY_USER=... --from-literal=SCRY_PASS=...
+#     --from-literal=SCRY_GOOGLE_CLIENT_ID=....apps.googleusercontent.com \
+#     --from-literal=SCRY_GOOGLE_DESKTOP_CLIENT_ID=....apps.googleusercontent.com \
+#     --from-literal=SCRY_ADMIN_EMAILS=you@example.com \
+#     --from-literal=STRIPE_SECRET_KEY=sk_live_... \
+#     --from-literal=STRIPE_WEBHOOK_SECRET=whsec_... \
+#     --from-literal=STRIPE_PRICE_GB=price_... \
+#     --from-literal=LAUNCHDARKLY_SDK_KEY=sdk-...
+# The minimum Mac app version is the LaunchDarkly flag scry-mac-min-version;
+# the latest comes from the Build macOS app workflow (latest.json).
+# (to change it: kubectl delete secret scry-env, create it again, then
+#  kubectl rollout restart deployment/scry)
 #
-# Only the keys listed under env: below reach the container. Both are required
-# (the pod won't start without them), so the UI is never served without auth.
-# Ingest tokens are not part of the deployment: each project gets its own,
-# created in the UI (New project / Token) and stored hashed on the volume, so
-# /ingest only accepts senders holding a project's token. GET /plugin and
-# /healthz stay unauthenticated. A SCRY_INGEST_TOKEN key left in an older
-# scry-env secret is ignored.
+# The volume holds scry.db (SQLite: users, projects, subscriptions, sign-in
+# sessions) and what users' Macs have not synced yet (at most 50 MB per
+# user, deleted once synced), so it stays small. A state.json from earlier
+# versions is imported into scry.db on first start.
 #
-# Deploy / update:
+# Database backups to Google Cloud Storage (the scry-db-backup CronJob in
+# deploy/backup-gcs.yaml, every 6 hours): create a bucket and a service account that can
+# write to it, then the secret:
+#   gcloud storage buckets create gs://<bucket> --location=<region>
+#   gcloud iam service-accounts create scry-backup
+#   gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+#     --member=serviceAccount:scry-backup@<project>.iam.gserviceaccount.com \
+#     --role=roles/storage.objectCreator
+#   (if uploads fail with a 403 on get or list, use roles/storage.objectUser)
+#   gcloud iam service-accounts keys create key.json \
+#     --iam-account=scry-backup@<project>.iam.gserviceaccount.com
+#   kubectl create secret generic scry-backup \
+#     --from-literal=GCS_BUCKET=<bucket> --from-file=key.json=key.json
+# Keep 30 days of copies with a lifecycle rule on the bucket:
+#   echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}' > lc.json
+#   gcloud storage buckets update gs://<bucket> --lifecycle-file=lc.json
+# Restore: kubectl scale deployment/scry --replicas=0, copy the gunzipped
+# file to /data/scry.db on the volume (and delete scry.db-wal/-shm), scale
+# back to 1. Run a backup by hand:
+#   kubectl create job --from=cronjob/scry-db-backup scry-db-backup-manual
+# Data from the old Node server (/data/<project>/*.jsonl) is not read by the
+# Go server; copy it to a Mac's ~/.jsonl-sessions/ to keep it.
+#
+# Switching from the old Node server (basic auth, SCRY_USER/SCRY_PASS) to
+# this one (Google sign-in), in this order, so the site never goes down or
+# open: Keel puts each new image on whatever Deployment is live, and this
+# server exits without SCRY_GOOGLE_CLIENT_ID.
+#   1. Recreate scry-env with the keys above AND the old SCRY_USER and
+#      SCRY_PASS (the Node server keeps using them until it is replaced;
+#      this server ignores them).
+#   2. kubectl apply the manifests below (the old image keeps running, now
+#      reading scry-env whole), and check the pod is still healthy.
+#   3. Merge to master: CI pushes the new image and Keel rolls it out.
+#      Check: curl https://usescry.com/mac/version answers JSON (the old
+#      server answered 404), and /app shows "Sign in with Google".
+#   4. Recreate scry-env without SCRY_USER/SCRY_PASS.
+#
+# Deploy / update (cert-manager and Traefik installed on the cluster, and
+# DNS A records for usescry.com and www.usescry.com pointing at it):
+#   kubectl apply -f deploy/cluster-issuer.yaml
 #   kubectl apply -f deploy/hetzner.yaml
+#   kubectl apply -f deploy/scry-ingress.yaml
+#   kubectl apply -f deploy/backup-gcs.yaml
 #   (Keel rolls out each new :latest pushed by CI)
 #
 # Senders (claude-chat-logger) then use:
-#   SCRY_INGEST_URL=https://scry.teltrix.ai/ingest
-#   SCRY_PROJECT=<project created in the UI, e.g. one per Claude account>
+#   SCRY_INGEST_URL=https://usescry.com/ingest
+#   SCRY_PROJECT=<a project created in the Scry Mac app (New project)>
 #   SCRY_INGEST_TOKEN=<that project's token, shown when it is created>
-# and cloud setup scripts download the plugin from https://scry.teltrix.ai/plugin.
+# and cloud setup scripts download the plugin from https://usescry.com/plugin.
 ---
 kind: PersistentVolumeClaim
 apiVersion: v1
@@ -82,16 +137,11 @@ spec:
             - name: http
               containerPort: 9999
           env:
-            - name: SCRY_USER
-              valueFrom:
-                secretKeyRef:
-                  name: scry-env
-                  key: SCRY_USER
-            - name: SCRY_PASS
-              valueFrom:
-                secretKeyRef:
-                  name: scry-env
-                  key: SCRY_PASS
+            - name: SCRY_PUBLIC_URL
+              value: https://usescry.com
+          envFrom:
+            - secretRef:
+                name: scry-env
           volumeMounts:
             - name: data
               mountPath: /data
@@ -99,10 +149,10 @@ spec:
               mountPath: /tmp
           resources:
             requests:
-              cpu: 50m
-              memory: 64Mi
+              cpu: 20m
+              memory: 24Mi
             limits:
-              memory: 256Mi
+              memory: 128Mi
           readinessProbe:
             httpGet:
               path: /healthz
@@ -142,25 +192,3 @@ spec:
     - name: http
       port: 9999
       targetPort: http
----
-kind: Ingress
-apiVersion: networking.k8s.io/v1
-metadata:
-  name: scry-ingress
-spec:
-  tls:
-    - hosts:
-        - scry.teltrix.ai
-      secretName: secret-teltrix-20260310
-  ingressClassName: traefik
-  rules:
-    - host: scry.teltrix.ai
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: scry
-                port:
-                  number: 9999

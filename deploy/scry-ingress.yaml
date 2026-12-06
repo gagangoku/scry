@@ -1,0 +1,54 @@
+# https://usescry.com, with a Let's Encrypt certificate from cert-manager
+# (deploy/cluster-issuer.yaml) covering usescry.com and www.usescry.com.
+# www redirects permanently to usescry.com: Google sign-in only accepts the
+# origins registered for the OAuth client (https://usescry.com), and the
+# session cookie belongs to one host, so the app must have one address.
+# The Middleware is Traefik's CRD (traefik.io/v1alpha1, Traefik v2.10+ and
+# v3; older Traefik v2 uses traefik.containo.us/v1alpha1).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-www
+  namespace: default
+spec:
+  redirectRegex:
+    regex: ^https?://www\.usescry\.com/(.*)
+    replacement: https://usescry.com/${1}
+    permanent: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: scry-ingress
+  namespace: default
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.middlewares: default-redirect-www@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - usescry.com
+        - www.usescry.com
+      secretName: usescry-tls
+  rules:
+    - host: usescry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
+    - host: www.usescry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
