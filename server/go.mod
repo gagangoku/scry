@@ -5,6 +5,7 @@ go 1.24.0
 require (
 	github.com/launchdarkly/go-sdk-common/v3 v3.6.0
 	github.com/launchdarkly/go-server-sdk/v7 v7.13.0
+	github.com/yuin/goldmark v1.8.7
 	modernc.org/sqlite v1.34.4
 )
 
