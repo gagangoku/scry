@@ -1,7 +1,7 @@
 // Smart (natural-language) search: the query parser, and ranking sessions
 // by topic and time over fixture sessions in both transcript formats.
-// With the bundled model (npm run fetch-model) it checks meaning-based
-// matches too; without it, the word and time parts.
+// With the model (npm run fetch-model) it also checks meaning-based
+// matches. Without it, it checks the word and time parts.
 process.env.TZ = 'America/Los_Angeles';
 const assert = require('assert');
 const fs = require('fs');
