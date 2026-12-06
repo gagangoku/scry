@@ -478,10 +478,11 @@
     // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
     // Elsewhere (a self-hosted node server) they are local ingest projects.
     async function viaCloud(cloudPath, localPath, body) {
-      if (cloud && cloud.configured && !cloud.signedIn) await signIn();
+      if (!cloud) return postJson(localPath, body);
+      if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
+      if (!cloud.signedIn) await signIn();
       if (cloudOn()) return postJson(cloudPath, body);
-      if (cloud && cloud.configured) return { error: 'Sign in to Scry first: projects and tokens are created on the scry server.' };
-      return postJson(localPath, body);
+      return { error: 'Sign in to Scry first: projects and tokens are created on the scry server.' };
     }
     const scry = {
       projects: () => getJson('projects'),
@@ -923,9 +924,16 @@
       const b = $('account');
       const banner = $('banner');
       banner.hidden = true;
-      if (!cloud || !cloud.configured) { b.hidden = true; return; }
+      if (!cloud) { b.hidden = true; return; }
       b.hidden = false;
       b.innerHTML = '';
+      if (!cloud.configured) {
+        b.className = 'usage signin';
+        b.append('Sign-in unavailable');
+        b.title = 'This build of Scry has no Google sign-in configured, so it cannot sync or create projects on the scry server. Download the latest Scry from usescry.com.';
+        b.onclick = aboutDialog;
+        return;
+      }
       if (!cloud.signedIn) {
         b.className = 'usage signin';
         b.append(cloud.needsSignIn ? 'Sign in again' : 'Sign in to sync');
@@ -1488,7 +1496,12 @@
           row('Server', cloud.serverUrl),
           row('Account', cloud.account ? cloud.account.email : 'Not signed in'),
           row('Sessions folder', cloud.dataDir),
-          row('Sync', cloud.signedIn ? syncLabel(cloud.sync) : ''),
+          row('Sync', cloud.signedIn ? syncLabel(cloud.sync) : cloud.configured ? '' : 'Off: no Google sign-in in this build'),
+        ) : null,
+        b.logFile ? el('div', { className: 'acct-sec' },
+          el('div', { className: 'kv' }, el('span', {}, 'Log file'),
+            el('b', { className: 'mono' }, b.logFile.replace(/^\/Users\/[^/]+/, '~'), ' ',
+              el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('show-log') }, 'Show in Finder'))),
         ) : null,
         el('div', { className: 'actions' },
           cloud && u && u.available ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,

@@ -201,6 +201,10 @@ viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
   since Claude sessions in the cloud cannot reach the Mac's
   `127.0.0.1:9999`.
 
+- **Logs**: the app writes everything it logs (startup, sign-in, sync,
+  backups, updates) to `~/Library/Logs/Scry/scry.log` (rotated to
+  `scry.log.1` at 5 MB). About Scry shows the path, with Show in Finder.
+
 ### Building the DMG
 
 The landing page's download buttons link to
