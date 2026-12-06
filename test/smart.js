@@ -287,8 +287,68 @@ async function setupTests() {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+// The model download, with a fake fetch (the app passes Electron's
+// net.fetch, so proxies apply): progress, retries, checksums, cancelling.
+async function downloadTests() {
+  const crypto = require('crypto');
+  const { downloadModel } = require('../lib/model-download');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scry-dl-'));
+  const bodies = { 'a.txt': Buffer.from('hello vocab\n'), 'onnx/m.onnx': crypto.randomBytes(300 * 1024) };
+  const files = Object.entries(bodies).map(([name, b]) => ({ name, size: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex') }));
+  const total = files.reduce((a, f) => a + f.size, 0);
+  // A Response streaming `body` in 64 KB chunks, honouring the abort signal.
+  const respond = (body, init = {}) => {
+    let pos = 0;
+    return new Response(new ReadableStream({
+      async pull(c) {
+        if (init.signal && init.signal.aborted) { c.error(new Error('aborted')); return; }
+        if (init.slow) await new Promise((r) => setTimeout(r, 20));
+        if (pos >= body.length) { c.close(); return; }
+        c.enqueue(new Uint8Array(body.subarray(pos, pos + 65536)));
+        pos += 65536;
+      },
+    }), { status: 200 });
+  };
+  const calls = [];
+  let fail = 1;
+  const fakeFetch = async (url, init) => {
+    calls.push(url);
+    if (url.endsWith('m.onnx') && fail-- > 0) return new Response('busy', { status: 503 });
+    return respond(bodies[url.replace('test://', '')], init);
+  };
+  const progress = [];
+  const dir = path.join(tmp, 'ok');
+  await downloadModel(dir, { fetch: fakeFetch, files, url: (n) => `test://${n}`, retryDelayMs: 1, onProgress: (p) => progress.push(p) });
+  assert.ok(files.every((f) => fs.readFileSync(path.join(dir, f.name)).equals(bodies[f.name])), 'files written');
+  assert.ok(fs.existsSync(path.join(dir, 'MODEL.json')), 'marked complete');
+  assert.strictEqual(calls.filter((u) => u.endsWith('m.onnx')).length, 2, 'retried after a 503');
+  assert.deepStrictEqual(progress[progress.length - 1], { received: total, total });
+  assert.ok(progress.length > 4 && progress.every((p, i) => i === 0 || p.received >= progress[i - 1].received), 'progress grows');
+  assert.ok(!fs.readdirSync(path.join(dir, 'onnx')).some((f) => f.endsWith('.download')), 'no partial files left');
+
+  // Present and intact files are not fetched again.
+  calls.length = 0;
+  await downloadModel(dir, { fetch: fakeFetch, files, url: (n) => `test://${n}`, retryDelayMs: 1 });
+  assert.strictEqual(calls.length, 0);
+
+  // A file that does not match its checksum fails, after retries.
+  const bad = [{ ...files[0], sha256: '0'.repeat(64) }];
+  await assert.rejects(downloadModel(path.join(tmp, 'bad'), { fetch: fakeFetch, files: bad, url: (n) => `test://${n}`, retryDelayMs: 1, retries: 1 }), /checksum/);
+  assert.ok(!fs.existsSync(path.join(tmp, 'bad', 'MODEL.json')));
+
+  // Cancelling stops at once and leaves nothing half-written.
+  const ctl = new AbortController();
+  const slowFetch = (url, init) => Promise.resolve(respond(bodies[url.replace('test://', '')], { ...init, slow: true }));
+  const cdir = path.join(tmp, 'cancel');
+  const p = downloadModel(cdir, { fetch: slowFetch, files, url: (n) => `test://${n}`, signal: ctl.signal, onProgress: ({ received }) => { if (received > 100000) ctl.abort(); } });
+  await assert.rejects(p, /cancelled/);
+  assert.ok(!fs.existsSync(path.join(cdir, 'onnx', 'm.onnx')) && !fs.existsSync(path.join(cdir, 'onnx', 'm.onnx.download')), 'cancel cleans up');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 (async () => {
   parserTests();
+  await downloadTests();
   tokenizerTests();
   extractTests();
   const withModel = await rankingTests();

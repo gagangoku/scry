@@ -457,7 +457,9 @@ Runs entirely on the Mac, in the search index's process
 - **Set-up**: the app does not ship the model, to stay small. On first
   launch it offers to set smart search up (once; later from the header chip
   or **Menu → Smart search**): that downloads the model from Hugging Face
-  into `~/Library/Application Support/Scry/models/`
+  into `~/Library/Application Support/Scry/models/` with Electron's
+  `net.fetch` (Chromium's network stack, so the Mac's proxy settings, PAC
+  files and certificate store apply)
   ([`lib/model-download.js`](lib/model-download.js): a pinned revision,
   each file SHA-256 checked, retried, `MODEL.json` written last), then reads
   every session in the background. Until then smart search matches words
