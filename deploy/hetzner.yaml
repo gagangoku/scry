@@ -55,6 +55,20 @@
 # Data from the old Node server (/data/<project>/*.jsonl) is not read by the
 # Go server; copy it to a Mac's ~/.jsonl-sessions/ to keep it.
 #
+# Switching from the old Node server (basic auth, SCRY_USER/SCRY_PASS) to
+# this one (Google sign-in), in this order, so the site never goes down or
+# open: Keel puts each new image on whatever Deployment is live, and this
+# server exits without SCRY_GOOGLE_CLIENT_ID.
+#   1. Recreate scry-env with the keys above AND the old SCRY_USER and
+#      SCRY_PASS (the Node server keeps using them until it is replaced;
+#      this server ignores them).
+#   2. kubectl apply the manifests below (the old image keeps running, now
+#      reading scry-env whole), and check the pod is still healthy.
+#   3. Merge to master: CI pushes the new image and Keel rolls it out.
+#      Check: curl https://usescry.com/mac/version answers JSON (the old
+#      server answered 404), and /app shows "Sign in with Google".
+#   4. Recreate scry-env without SCRY_USER/SCRY_PASS.
+#
 # Deploy / update (cert-manager and Traefik installed on the cluster, and
 # DNS A records for usescry.com and www.usescry.com pointing at it):
 #   kubectl apply -f deploy/cluster-issuer.yaml
