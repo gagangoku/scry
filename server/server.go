@@ -80,7 +80,7 @@ func NewServer(cfg Config) (*Server, error) {
 		s.spoolBytes[uid] = s.spoolBytesFromDisk(uid)
 	}
 	s.routes()
-	go cfg.Latest.Run(5*time.Minute, s.stop)
+	go cfg.Latest.Run(time.Minute, s.stop)
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
