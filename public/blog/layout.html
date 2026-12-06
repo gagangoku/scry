@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {{- with .Post}}
+  <title>{{.Title}} · Scry</title>
+  <meta name="description" content="{{.Description}}" />
+  <link rel="canonical" href="https://usescry.com/blog/{{.Slug}}" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="{{.Title}}" />
+  <meta property="og:description" content="{{.Description}}" />
+  {{- else}}
+  <title>Blog · Scry</title>
+  <meta name="description" content="Articles about Scry: how it works, how it keeps your Claude Code sessions private, and how to get more out of it." />
+  <link rel="canonical" href="https://usescry.com/blog" />
+  {{- end}}
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="theme-color" content="#0b0d12" />
+  <style>
+    :root {
+      --bg: #0b0d12; --panel: #141821; --panel-2: #1a1f2b; --border: #232938;
+      --text: #e8eaf1; --muted: #9198ab; --faint: #626a7e; --accent: #6d8cff;
+      color-scheme: dark;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f7f8fc; --panel: #ffffff; --panel-2: #f3f5fa; --border: #e2e6ef;
+        --text: #151925; --muted: #5b6377; --faint: #8c94a7; --accent: #4f6ef7;
+        color-scheme: light;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.7 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .86em; background: var(--panel-2); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+    pre { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; overflow-x: auto; }
+    pre code { background: none; padding: 0; }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 0 24px; }
+    nav { border-bottom: 1px solid var(--border); }
+    nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; max-width: 1160px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; text-decoration: none; color: var(--text); }
+    .logo img { width: 28px; height: 28px; border-radius: 7px; }
+    nav .links a { color: var(--muted); text-decoration: none; font-size: 14.5px; margin-left: 20px; }
+    nav .links a:hover, nav .links a[aria-current] { color: var(--text); }
+    main.wrap { padding-top: 56px; padding-bottom: 24px; }
+    .meta { color: var(--faint); font-size: 14px; margin: 0 0 10px; }
+    h1 { font-size: clamp(32px, 5vw, 46px); letter-spacing: -.028em; line-height: 1.1; margin: 0 0 20px; }
+    h2 { font-size: 25px; letter-spacing: -.015em; line-height: 1.25; margin: 56px 0 12px; scroll-margin-top: 20px; }
+    h3 { font-size: 19px; margin: 32px 0 6px; }
+    p, li, td { color: var(--muted); }
+    strong { color: var(--text); font-weight: 600; }
+    ul, ol { padding-left: 24px; }
+    li { margin: 6px 0; }
+    hr { border: 0; border-top: 1px solid var(--border); margin: 40px 0; }
+    blockquote { margin: 22px 0; padding: 16px 22px; background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 12px; }
+    blockquote p { margin: 0; }
+    blockquote p + p { margin-top: 10px; }
+    /* An image on its own line is a figure; an italic line right after it is its caption. */
+    article p:has(> img:only-child) { margin: 26px 0 0; padding: 22px; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; }
+    article p > img { display: block; width: 100%; height: auto; }
+    article p:has(> img:only-child) + p:has(> em:only-child) { margin: 10px 0 26px; text-align: center; font-size: 14.5px; }
+    article p:has(> img:only-child) + p > em:only-child { color: var(--faint); font-style: normal; }
+    table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 15.5px; display: block; overflow-x: auto; }
+    th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--text); font-weight: 600; background: var(--panel); }
+    td:first-child { color: var(--text); }
+    .posts { list-style: none; padding: 0; margin: 32px 0 0; display: grid; gap: 14px; }
+    .posts li { margin: 0; padding: 20px 22px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
+    .posts a { color: var(--text); text-decoration: none; font-weight: 650; font-size: 19px; }
+    .posts a:hover { color: var(--accent); }
+    .posts p { margin: 6px 0 0; font-size: 15.5px; }
+    .back { margin-top: 48px; font-size: 15px; }
+    footer { margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--border); font-size: 14px; }
+    footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; max-width: 1160px; }
+    footer a { color: var(--muted); text-decoration: none; margin-left: 20px; }
+    footer a:first-child { margin-left: 0; }
+    footer a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="wrap">
+      <a class="logo" href="/"><img src="/favicon.svg" alt="" />Scry</a>
+      <div class="links">
+        <a href="/">Home</a>
+        <a href="/blog"{{if not .Post}} aria-current="page"{{end}}>Blog</a>
+        <a href="/app">Sign in</a>
+      </div>
+    </div>
+  </nav>
+  <main class="wrap">
+    {{- with .Post}}
+    <article>
+      {{- if .Date}}<p class="meta">{{.Date}}</p>{{end}}
+      {{.Content}}
+    </article>
+    <p class="back"><a href="/blog">← All posts</a></p>
+    {{- else}}
+    <h1>Blog</h1>
+    <ul class="posts">
+      {{- range .Posts}}
+      <li><a href="/blog/{{.Slug}}">{{.Title}}</a>{{with .Description}}<p>{{.}}</p>{{end}}</li>
+      {{- else}}
+      <li><p>No posts yet.</p></li>
+      {{- end}}
+    </ul>
+    {{- end}}
+  </main>
+  <footer>
+    <div class="wrap">
+      <span style="color:var(--faint)">Scry</span>
+      <div>
+        <a href="/">Home</a>
+        <a href="/blog">Blog</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/privacy">Privacy Policy</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
