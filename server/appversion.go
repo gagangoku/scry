@@ -241,6 +241,9 @@ func (s *Server) appPolicy() AppPolicy {
 	if s.cfg.MinVersion != nil {
 		minimum, minSrc = s.cfg.MinVersion.MinVersion(), s.cfg.MinVersion.Describe()
 	}
+	if _, ok := parseVersion(minimum); !ok || below(minimum, e2eMinAppVersion) {
+		minimum, minSrc = e2eMinAppVersion, "at least "+e2eMinAppVersion+" for end-to-end encryption ("+minSrc+")"
+	}
 	latest, latestSrc := s.cfg.Latest.Get()
 	return AppPolicy{
 		Minimum: minimum,

@@ -345,6 +345,9 @@
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
     .dot.syncing { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
     .dot.error, .dot.signed-out { background: #ff6b6b; }
+    .dot.needs-key { background: var(--warn); }
+    .recovery-code { font-size: 15px !important; letter-spacing: .04em; text-align: center; white-space: nowrap; }
+    input.code-input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .05em; text-transform: uppercase; }
     @keyframes pulse { 50% { opacity: .35; } }
     .meter { display: inline-block; width: 64px; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; flex: none; }
     .meter > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
@@ -654,7 +657,7 @@
     const localIngestUrl = new URL('ingest', location.href).href;
     const ingestUrlFor = () => (cloudOn() ? `${cloud.serverUrl}/ingest` : localIngestUrl);
 
-    async function copyButton(text, label = 'Copy') {
+    function copyButton(text, label = 'Copy') {
       const b = el('button', {
         className: 'icon-btn', type: 'button',
         onclick: async () => {
@@ -677,6 +680,7 @@
       openDialog(
         el('h2', {}, fresh ? `Project “${name}” created` : `New token for “${name}”`),
         el('div', { className: 'notice' }, 'Copy this token now. scry stores only a hash of it and cannot show it again.'),
+        el('p', {}, 'The token ends with your account’s public key: the chat-logger plugin encrypts every line with it before sending, so the scry server only ever holds ciphertext.'),
         el('div', { className: 'secret' }, el('code', { className: 'mono' }, token), await copyButton(token)),
         el('p', {}, 'Set these in the Claude environment that should log to this project (store the token as a secret):'),
         el('div', { className: 'secret' }, el('pre', { className: 'mono' }, env), await copyButton(env, 'Copy all')),
@@ -850,6 +854,7 @@
       error: `Sync failed, retrying: ${s.error}`,
       'signed-out': 'Signed out by the server: sign in again',
       'update-required': 'Paused: this version of Scry needs an update',
+      'needs-key': 'Paused: enter your recovery code to unlock your sessions',
     }[s.state] || s.state);
 
     // rerender: refresh an open account dialog too (after an action, not on
@@ -861,6 +866,116 @@
       } catch (_) { cloud = null; }
       renderCloud();
       if (rerender && dlg.open && dlg.dataset.kind === 'account') accountDialog();
+      promptEncryption();
+    }
+
+    // ---------- end-to-end encryption: the recovery code ----------
+    // Sessions are encrypted on the sending machine and only this app has the
+    // key. The recovery code unlocks the key on a new Mac (or after Scry's
+    // app data is gone); it is shown once, when the key or a new code is made.
+    const enc = () => (cloudOn() && cloud.encryption) || null;
+    function promptEncryption() {
+      const e = enc();
+      if (!e || dlg.open || (cloud.update && cloud.update.required)) return;
+      if (e.recoveryCodePending) cloudAction('recovery-code').then((r) => { if (r.code && !dlg.open) recoveryCodeDialog(r.code, true); });
+      else if (e.state === 'needs-recovery' && !sessionStorage.getItem('scry.recovery.later')) recoverDialog();
+    }
+
+    function recoveryCodeDialog(code, first) {
+      const saved = el('input', { type: 'checkbox' });
+      const done = el('button', { className: 'primary', type: 'button', disabled: true }, 'Done');
+      saved.onchange = () => { done.disabled = !saved.checked; };
+      done.onclick = async () => {
+        await cloudAction('recovery-code-saved');
+        dlg.close();
+        await loadCloud();
+      };
+      const kit = `Scry recovery code\n\nAccount: ${cloud.account.email}\nRecovery code: ${code}\nCreated: ${new Date().toISOString()}\n\n`
+        + 'Your Claude sessions in Scry are end-to-end encrypted. This code is the only way to unlock them on a new Mac,\n'
+        + 'or on this one if Scry\'s app data is deleted. Scry cannot recover it for you.\n\n'
+        + 'To recover: install Scry, sign in with the same Google account, and enter this code when asked.\n';
+      const save = el('button', { className: 'icon-btn', type: 'button', onclick: () => {
+        const a = el('a', { href: URL.createObjectURL(new Blob([kit], { type: 'text/plain' })), download: 'Scry Recovery Code.txt' });
+        document.body.append(a);
+        a.click();
+        a.remove();
+      } }, 'Save as file…');
+      openDialog(
+        el('h2', {}, first ? 'Save your recovery code' : 'Your new recovery code'),
+        el('p', {}, 'Your sessions are end-to-end encrypted: they are encrypted before they leave Claude, and only this Mac holds the key. Not even Scry can read them.'),
+        el('div', { className: 'secret' }, el('code', { className: 'mono recovery-code' }, code)),
+        el('div', { className: 'acct-row' }, copyButton(code), save),
+        el('div', { className: 'notice' }, 'Keep it in a password manager or print it. You need it to read your sessions and your Google Drive backup on a new Mac, or if Scry is removed from this one. Without it they cannot be recovered, by you or by us.'),
+        first ? null : el('p', {}, 'Your previous recovery code no longer works.'),
+        el('label', { style: 'display:flex;flex-direction:row;gap:8px;align-items:center;color:var(--text)' }, saved, 'I saved my recovery code somewhere safe'),
+        el('div', { className: 'actions' }, done),
+      );
+      dlg.dataset.kind = 'recovery-code';
+    }
+
+    function recoverDialog() {
+      const input = el('input', { className: 'code-input', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: false });
+      const err = el('div', { className: 'error' });
+      const go = el('button', { className: 'primary', type: 'submit' }, 'Unlock');
+      const form = el('form', {
+        className: 'dlg',
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          err.textContent = '';
+          go.disabled = true;
+          go.textContent = 'Unlocking…';
+          const r = await cloudAction('recover', { code: input.value });
+          go.disabled = false;
+          go.textContent = 'Unlock';
+          if (r.error) { err.textContent = r.error; return; }
+          dlg.close();
+          const rs = r.restore || {};
+          alert(rs.error
+            ? `Unlocked. Sessions waiting on the server are syncing now. The Google Drive backup was not restored: ${rs.error}`
+            : `Unlocked. Restored ${rs.restored} session(s) from your Google Drive backup; sessions waiting on the server are syncing now.`);
+          await loadCloud();
+          await loadProjects();
+          await loadSessions();
+          route();
+        },
+      },
+        el('h2', {}, 'Enter your recovery code'),
+        el('p', {}, `Your sessions are end-to-end encrypted, and the key for ${cloud.account.email} is not on this Mac. Enter the recovery code you saved when you set up Scry. Until then, new sessions wait safely (encrypted) on the server.`),
+        input,
+        err,
+        el('div', { className: 'actions' },
+          el('button', { className: 'icon-btn danger', type: 'button', onclick: startOverDialog }, 'I lost it'),
+          el('button', { className: 'icon-btn', type: 'button', onclick: () => { sessionStorage.setItem('scry.recovery.later', '1'); dlg.close(); } }, 'Later'),
+          go),
+      );
+      dlg.innerHTML = '';
+      dlg.append(form);
+      dlg.dataset.kind = 'recover';
+      if (!dlg.open) dlg.showModal();
+      input.focus();
+    }
+
+    function startOverDialog() {
+      const input = el('input', { placeholder: 'start over', autocomplete: 'off' });
+      const err = el('div', { className: 'error' });
+      const go = el('button', { className: 'primary danger', type: 'button', onclick: async () => {
+        go.disabled = true;
+        const r = await cloudAction('reset-key', { confirm: input.value.trim().toLowerCase() });
+        go.disabled = false;
+        if (r.error) { err.textContent = r.error; return; }
+        await loadCloud();
+        recoveryCodeDialog(r.code, true);
+      } }, 'Start over with a new key');
+      openDialog(
+        el('h2', {}, 'Start over without your recovery code?'),
+        el('p', {}, 'If another Mac of yours still runs Scry, use it instead: Account → New recovery code shows you a new code, with nothing lost.'),
+        el('div', { className: 'notice' }, 'Starting over makes a new key. Anything encrypted with the old one can never be read: sessions waiting on the server and your Google Drive backup (unless you find the old code later). Every project needs a new token in your Claude environments. Sessions already on this Mac are not affected.'),
+        el('label', {}, 'Type “start over” to confirm', input),
+        err,
+        el('div', { className: 'actions' },
+          el('button', { className: 'icon-btn', type: 'button', onclick: recoverDialog }, 'Back'),
+          go),
+      );
     }
 
     async function cloudAction(name, body = {}) {
@@ -959,9 +1074,13 @@
       } else if (cloud.sync.state === 'error') {
         msg = syncLabel(cloud.sync);
       }
+      const e = cloud.encryption;
+      const locked = e && e.state === 'needs-recovery';
+      if (locked) msg = 'Your sessions are end-to-end encrypted: enter your recovery code to unlock them on this Mac.';
+      else if (e && e.state === 'error') msg = `Could not set up encryption: ${e.error}`;
       if (msg) {
         banner.className = 'banner' + (full ? ' full' : '');
-        banner.replaceChildren(el('span', {}, msg), el('button', { className: 'primary', type: 'button', onclick: accountDialog }, full ? 'Add storage' : 'Details'));
+        banner.replaceChildren(el('span', {}, msg), el('button', { className: 'primary', type: 'button', onclick: locked ? recoverDialog : accountDialog }, locked ? 'Enter recovery code' : full ? 'Add storage' : 'Details'));
         banner.hidden = false;
       }
     }
@@ -1011,7 +1130,11 @@
       const restoreBtn = el('button', { className: 'icon-btn', type: 'button' }, 'Restore');
       restoreBtn.onclick = async () => {
         if (!confirm('Restore sessions from your Google Drive backup? Sessions missing on this Mac come back; newer local copies are kept.')) return;
-        const r = await busy(restoreBtn, () => cloudAction('restore'))();
+        let r = await busy(restoreBtn, () => cloudAction('restore'))();
+        if (r && r.error && /another encryption key/.test(r.error)) {
+          const code = prompt('This backup was made before you started over with a new key. Enter the recovery code you had then:');
+          if (code) r = await busy(restoreBtn, () => cloudAction('restore', { code }))();
+        }
         if (r && r.result) {
           alert(`Restored ${r.result.restored} sessions (${r.result.kept} already up to date).`);
           await loadProjects();
@@ -1044,12 +1167,30 @@
           el('div', { className: 'acct-row' }, syncBtn),
         ),
         el('div', { className: 'acct-sec' },
+          el('h3', {}, 'End-to-end encryption'),
+          el('div', { className: 'kv' }, el('span', {}, 'Status'), el('b', {}, {
+            ready: 'On · the key is on this Mac', 'needs-recovery': 'Locked · enter your recovery code',
+            checking: 'Checking…', error: `Error: ${(cloud.encryption || {}).error}`,
+          }[(cloud.encryption || {}).state] || '—')),
+          cloud.encryption && cloud.encryption.kid ? el('div', { className: 'kv' }, el('span', {}, 'Key'), el('b', { className: 'mono' }, cloud.encryption.kid.slice(0, 11))) : null,
+          el('p', {}, 'Sessions are encrypted in Claude before they are sent, and backups before they go to Google Drive. Only your Macs hold the key; the scry server sees sizes and times, never content. Your recovery code unlocks the key on a new Mac.'),
+          el('div', { className: 'acct-row' },
+            cloud.encryption && cloud.encryption.state === 'needs-recovery'
+              ? el('button', { className: 'primary', type: 'button', onclick: recoverDialog }, 'Enter recovery code')
+              : el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
+                if (!confirm('Make a new recovery code? The current one stops working. Your sessions, key and tokens stay as they are.')) return;
+                const r = await cloudAction('new-recovery-code');
+                if (r.error) { alert(r.error); return; }
+                recoveryCodeDialog(r.code, false);
+              } }, 'New recovery code')),
+        ),
+        el('div', { className: 'acct-sec' },
           el('h3', {}, 'Google Drive backup'),
           el('div', { className: 'kv' }, el('span', {}, 'Last backup'),
             el('b', {}, bk.running ? `${bk.running === 'restore' ? 'Restoring' : 'Backing up'}…` : bk.lastBackupAt ? `${fmtRel(bk.lastBackupAt)} · ${fmtBytes(bk.lastBackupBytes)}` : 'Never')),
           bk.error ? el('div', { className: 'error' }, bk.error) : null,
           el('div', { className: 'kv' }, el('span', {}, 'Back up automatically'), el('div', { className: 'select-wrap' }, freq)),
-          el('p', {}, 'Backups go to a hidden app folder in your own Google Drive and count toward your Drive storage. Each backup replaces the last one.'),
+          el('p', {}, 'Backups are encrypted, and go to a hidden app folder in your own Google Drive (counting toward your Drive storage). Each backup replaces the last one. Restoring on a new Mac needs your recovery code.'),
           el('div', { className: 'acct-row' }, backupBtn, restoreBtn),
         ),
         err,

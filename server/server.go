@@ -136,6 +136,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /projects", s.withUser(s.handleProjects))
 	m.HandleFunc("POST /projects", s.withUser(s.handleCreateProject))
 	m.HandleFunc("POST /projects/token", s.withUser(s.handleRotateToken))
+	m.HandleFunc("GET /keys", s.withUser(s.handleGetKey))
+	m.HandleFunc("PUT /keys", s.withUser(s.handlePutKey))
 
 	m.HandleFunc("POST /sync/pull", s.withUser(s.handlePull))
 	m.HandleFunc("GET /sync/segment", s.withUser(s.handleSegment))
@@ -442,6 +444,7 @@ func (s *Server) describeLocked(u *User) map[string]any {
 		"billing":           s.cfg.Stripe.Enabled(),
 		"pricing":           s.pricing(),
 		"macVersion":        s.appPolicy(),
+		"encryption":        keyPublicLocked(u),
 	}
 }
 
@@ -496,6 +499,10 @@ func fromApp(r *http.Request) bool {
 
 const appOnlyProjects = "create projects and ingest tokens in the Scry Mac app"
 
+// A token carries the account's public key, so there is none to make before
+// the Mac app has set up the key.
+const noKeyYet = "set up end-to-end encryption first: update Scry for Mac and sign in"
+
 // Project names are per user: two users can both have "work".
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *User) {
 	if !fromApp(r) {
@@ -513,6 +520,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *
 	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
+	if u.Key == nil {
+		writeErr(w, 409, noKeyYet)
+		return
+	}
 	if u.Projects[name] != nil {
 		writeErr(w, 409, fmt.Sprintf("project %q already exists", name))
 		return
@@ -521,18 +532,18 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *
 		writeErr(w, 400, "at most 100 projects")
 		return
 	}
-	token := newToken(projectTokenPfx)
+	secret := newToken(projectTokenPfx)
 	now := time.Now().UTC()
-	u.Projects[name] = &Project{TokenHash: hashToken(token), CreatedAt: now, TokenCreatedAt: now}
-	s.store.tokens[hashToken(token)] = projectRef{u.ID, name}
+	u.Projects[name] = &Project{TokenHash: hashToken(secret), CreatedAt: now, TokenCreatedAt: now}
+	s.store.tokens[hashToken(secret)] = projectRef{u.ID, name}
 	if err := s.store.saveUserLocked(u); err != nil {
 		delete(u.Projects, name)
-		delete(s.store.tokens, hashToken(token))
+		delete(s.store.tokens, hashToken(secret))
 		log.Printf("scry: saving a project: %v", err)
 		writeErr(w, 500, "could not save the project")
 		return
 	}
-	writeJSON(w, 201, map[string]any{"name": name, "token": token, "createdAt": now})
+	writeJSON(w, 201, map[string]any{"name": name, "token": secret + "." + u.Key.PublicKey, "createdAt": now})
 }
 
 func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *User) {
@@ -551,6 +562,10 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *Us
 		writeErr(w, 404, fmt.Sprintf("no project %q", body.Name))
 		return
 	}
+	if u.Key == nil {
+		writeErr(w, 409, noKeyYet)
+		return
+	}
 	delete(s.store.tokens, p.TokenHash)
 	token := newToken(projectTokenPfx)
 	p.TokenHash = hashToken(token)
@@ -561,7 +576,7 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *Us
 		writeErr(w, 500, "could not save the token")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"name": body.Name, "token": token, "createdAt": p.CreatedAt})
+	writeJSON(w, 200, map[string]any{"name": body.Name, "token": token + "." + u.Key.PublicKey, "createdAt": p.CreatedAt})
 }
 
 // ---------- ingest ----------
@@ -573,18 +588,32 @@ type spoolRecord struct {
 }
 
 // POST /ingest: JSONL lines with Authorization: Bearer <project token>.
-// Every line needs a project (X-Project header, else a "project" field) that
-// is the token's project (400 / 403 otherwise); the session is X-Session-Id,
-// else a "sessionId" field, else "default". A request is all or nothing.
+// Every line must be an end-to-end encrypted envelope for the account's
+// current key (crypto.go): plaintext is refused (400), and so is a line for
+// a replaced key (409). The project is the X-Project header and must be the
+// token's (400 / 403 otherwise); the session is X-Session-Id, else
+// "default". A request is all or nothing. What is metered (and counted in
+// analytics) is the size of the plaintext each envelope holds, so
+// encryption costs the user nothing.
 // 402: the user's allowance (free 20 MB + packs bought) is used up.
 // 507: the server already holds 50 MB the user's Mac has not synced.
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	s.store.mu.Lock()
-	ref, ok := s.store.tokens[hashToken(strings.TrimSpace(bearer))]
+	ref, ok := s.store.tokens[hashToken(splitToken(bearer))]
+	kid := ""
+	if ok {
+		if owner := s.store.state.Users[ref.userID]; owner != nil && owner.Key != nil {
+			kid = owner.Key.KeyID
+		}
+	}
 	s.store.mu.Unlock()
 	if bearer == "" || !ok {
 		writeErr(w, 401, "missing or invalid bearer token: create a project in scry to get one")
+		return
+	}
+	if kid == "" {
+		writeErr(w, 409, noKeyYet)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxIngestBytes+1))
@@ -639,13 +668,25 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		if session == "" {
 			session = "default"
 		}
+		size, why := envelopeSize(line, kid)
+		switch why {
+		case "plaintext":
+			writeErr(w, 400, fmt.Sprintf("line %d is not encrypted: scry only stores end-to-end encrypted lines; update the chat-logger plugin (re-run its setup script) and use a token from Scry for Mac", i+1))
+			return
+		case "kid":
+			writeErr(w, 409, fmt.Sprintf("line %d is encrypted for a key this account no longer uses: generate a new token in Scry for Mac", i+1))
+			return
+		case "malformed":
+			writeErr(w, 400, fmt.Sprintf("line %d is not a valid encrypted line", i+1))
+			return
+		}
 		_ = enc.Encode(spoolRecord{project, session, line})
-		raw += int64(len(line)) + 1
+		raw += size + 1
 		if perSession[session] == nil {
 			perSession[session] = &dayDelta{}
 		}
 		perSession[session].lines++
-		perSession[session].bytes += int64(len(line)) + 1
+		perSession[session].bytes += size + 1
 		lines++
 	}
 	if lines == 0 {
