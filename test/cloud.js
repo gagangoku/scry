@@ -108,14 +108,19 @@ async function until(fn, what, ms = 10000) {
       res.setHeader('content-type', 'application/json');
       if (req.method === 'GET' && u.pathname === '/drive/v3/files') {
         assert.strictEqual(u.searchParams.get('spaces'), 'appDataFolder');
-        res.end(JSON.stringify({ files: [...files.entries()].map(([id, f]) => ({ id, name: f.meta.name, size: String(f.content.length), modifiedTime: f.modifiedTime })) }));
+        const name = (/name = '([^']+)'/.exec(u.searchParams.get('q') || '') || [])[1];
+        res.end(JSON.stringify({ files: [...files.entries()].filter(([, f]) => !name || f.meta.name === name).map(([id, f]) => ({ id, name: f.meta.name, size: String(f.content.length), modifiedTime: f.modifiedTime })) }));
+      } else if (req.method === 'DELETE' && u.pathname.startsWith('/drive/v3/files/')) {
+        files.delete(u.pathname.split('/').pop());
+        res.statusCode = 204;
+        res.end();
       } else if (req.method === 'GET' && u.pathname.startsWith('/drive/v3/files/') && u.searchParams.get('alt') === 'media') {
         res.setHeader('content-type', 'application/gzip');
         res.end(files.get(u.pathname.split('/').pop()).content);
       } else if ((req.method === 'POST' || req.method === 'PATCH') && u.pathname.startsWith('/upload/drive/v3/files')) {
         assert.strictEqual(u.searchParams.get('uploadType'), 'resumable');
         const meta = JSON.parse(body.toString());
-        const id = req.method === 'POST' ? `file${files.size + 1}` : u.pathname.split('/').pop();
+        const id = req.method === 'POST' ? `file${sessions.size + 1}` : u.pathname.split('/').pop();
         if (req.method === 'POST') assert.deepStrictEqual(meta.parents, ['appDataFolder']);
         const sid = `s${sessions.size + 1}`;
         sessions.set(sid, { id, meta });
@@ -256,7 +261,7 @@ async function until(fn, what, ms = 10000) {
   let r = await (await fetch(`${uiUrl}/cloud/backup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
   assert.strictEqual(r.result.files, 1);
   assert.strictEqual(uploads, 1);
-  const uploaded = [...files.values()][0];
+  const uploaded = [...files.values()].find((f) => f.meta.name === 'scry-backup.tar.gz');
   assert.strictEqual(uploaded.content.subarray(0, 9).toString(), 'SCRYBAK1\n', 'the backup is encrypted');
   assert.strictEqual(uploaded.meta.appProperties.kid, key1.kid);
   assert.strictEqual((await cloud.backup.backup()).skipped, true);
@@ -266,6 +271,7 @@ async function until(fn, what, ms = 10000) {
   await until(() => fs.existsSync(path.join(dataDir, 'work', 'sess-2.jsonl')), 'sess-2 synced');
   await cloud.backup.backup();
   assert.strictEqual(files.size, 1);
+  assert.strictEqual((await cloud.status()).encryption.codeInDrive, false, 'the code is not in Drive unless asked');
   assert.strictEqual(uploads, 2);
   assert.strictEqual(cloud.backup.due(), false);
   await cloud.action('settings', { backupFrequency: 'off' });
@@ -351,6 +357,7 @@ async function until(fn, what, ms = 10000) {
   await assert.rejects(cloud2.action('reset-key', {}), /start over/);
   r = await cloud2.action('reset-key', { confirm: 'start over' });
   assert.match(r.code, /^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
+  const resetCode = r.code;
   const key2 = cloud2.accountKey();
   assert.notStrictEqual(key2.kid, key1.kid);
   assert.strictEqual((await ingest(['{"x":1}'], 'sess-1', tokA)).status, 409, 'old key refused');
@@ -360,6 +367,46 @@ async function until(fn, what, ms = 10000) {
   fs.rmSync(path.join(mac2.dataDir, 'work', 'sess-2.jsonl'));
   r = await cloud2.action('restore', { code: code2 });
   assert.strictEqual(r.result.restored, 1);
+  // Opt-in: keep the recovery code in Google Drive. It must be the right code.
+  const driveCode = () => [...files.values()].find((f) => f.meta.name === 'scry-recovery-code.json');
+  assert.strictEqual(driveCode(), undefined);
+  await assert.rejects(cloud2.action('recovery-code-drive', { on: true, code: code2 }), /wrong recovery code/);
+  st = await cloud2.action('recovery-code-drive', { on: true, code: resetCode });
+  assert.strictEqual(st.encryption.codeInDrive, true);
+  assert.strictEqual(JSON.parse(driveCode().content).code, resetCode);
+  // A new code replaces the Drive copy
+  const code3 = (await cloud2.action('new-recovery-code')).code;
+  assert.strictEqual(JSON.parse(driveCode().content).code, code3);
+  assert.strictEqual(JSON.parse(driveCode().content).kid, key2.kid);
+  // A new Mac unlocks by signing in alone, and gets the backup back
+  const mac3 = { dataDir: path.join(tmp, 'mac3', 'sessions'), appDir: path.join(tmp, 'mac3', 'app') };
+  const cloud3 = makeCloud(mac3);
+  cloud3.backup.api = urlOf(drive);
+  await cloud2.backup.backup({ force: true }); // a backup made with key2
+  st = await cloud3.action('signin');
+  assert.strictEqual(st.encryption.state, 'ready');
+  assert.strictEqual(cloud3.accountKey().kid, key2.kid);
+  assert.strictEqual(st.encryption.codeInDrive, true);
+  await until(async () => (await cloud3.status()).encryption.autoUnlocked.restore, 'restore after unlocking');
+  assert.ok(fs.existsSync(path.join(mac3.dataDir, 'work', 'sess-1.jsonl')));
+  await cloud3.action('auto-unlock-seen');
+  cloud3.stop();
+  // Turning it off deletes the Drive copy: a new Mac must ask for the code again
+  st = await cloud2.action('recovery-code-drive', { on: false });
+  assert.strictEqual(st.encryption.codeInDrive, false);
+  assert.strictEqual(driveCode(), undefined);
+  const cloud4 = makeCloud({ dataDir: path.join(tmp, 'mac4', 'sessions'), appDir: path.join(tmp, 'mac4', 'app') });
+  cloud4.backup.api = urlOf(drive);
+  assert.strictEqual((await cloud4.action('signin')).encryption.state, 'needs-recovery');
+  cloud4.stop();
+  // A stale Drive copy (for a key the account replaced) is ignored
+  await cloud2.backup.saveRecoveryCode(key1.kid, code2);
+  const cloud5 = makeCloud({ dataDir: path.join(tmp, 'mac5', 'sessions'), appDir: path.join(tmp, 'mac5', 'app') });
+  cloud5.backup.api = urlOf(drive);
+  assert.strictEqual((await cloud5.action('signin')).encryption.state, 'needs-recovery');
+  cloud5.stop();
+  await cloud2.backup.deleteRecoveryCode();
+
   // The first Mac (old key, offline at first so it still trusts its key)
   // gets a line for the new key: it stops without acking it, and asks for
   // the recovery code

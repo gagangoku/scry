@@ -877,16 +877,31 @@
     function promptEncryption() {
       const e = enc();
       if (!e || dlg.open || (cloud.update && cloud.update.required)) return;
+      if (e.autoUnlocked && e.autoUnlocked.restore) {
+        const rs = e.autoUnlocked.restore;
+        cloudAction('auto-unlock-seen');
+        alert('Unlocked with the recovery code saved in your Google Drive. '
+          + (rs.error ? `The Google Drive backup was not restored: ${rs.error}` : `Restored ${rs.restored} session(s) from your backup.`));
+        loadProjects().then(loadSessions).then(route);
+        return;
+      }
       if (e.recoveryCodePending) cloudAction('recovery-code').then((r) => { if (r.code && !dlg.open) recoveryCodeDialog(r.code, true); });
       else if (e.state === 'needs-recovery' && !sessionStorage.getItem('scry.recovery.later')) recoverDialog();
     }
 
     function recoveryCodeDialog(code, first) {
       const saved = el('input', { type: 'checkbox' });
+      const inDrive = el('input', { type: 'checkbox', checked: Boolean(enc() && enc().codeInDrive) });
       const done = el('button', { className: 'primary', type: 'button', disabled: true }, 'Done');
-      saved.onchange = () => { done.disabled = !saved.checked; };
+      const err = el('div', { className: 'error' });
+      const update = () => { done.disabled = !saved.checked && !inDrive.checked; };
+      saved.onchange = update;
+      inDrive.onchange = update;
       done.onclick = async () => {
-        await cloudAction('recovery-code-saved');
+        done.disabled = true;
+        const r = await cloudAction('recovery-code-saved', { inDrive: inDrive.checked });
+        done.disabled = false;
+        if (r.error) { err.textContent = `Could not save it in Google Drive: ${r.error}`; return; }
         dlg.close();
         await loadCloud();
       };
@@ -908,6 +923,10 @@
         el('div', { className: 'notice' }, 'Keep it in a password manager or print it. You need it to read your sessions and your Google Drive backup on a new Mac, or if Scry is removed from this one. Without it they cannot be recovered, by you or by us.'),
         first ? null : el('p', {}, 'Your previous recovery code no longer works.'),
         el('label', { style: 'display:flex;flex-direction:row;gap:8px;align-items:center;color:var(--text)' }, saved, 'I saved my recovery code somewhere safe'),
+        el('label', { style: 'display:flex;flex-direction:row;gap:8px;align-items:flex-start;color:var(--text)' }, inDrive,
+          el('span', {}, 'Also keep it in my Google Drive, so that signing in is enough to recover',
+            el('br'), el('small', { style: 'color:var(--muted)' }, 'Scry still cannot read your sessions, but anyone who gets into your Google account could. Use 2-Step Verification.'))),
+        err,
         el('div', { className: 'actions' }, done),
       );
       dlg.dataset.kind = 'recovery-code';
@@ -1174,15 +1193,33 @@
           }[(cloud.encryption || {}).state] || '—')),
           cloud.encryption && cloud.encryption.kid ? el('div', { className: 'kv' }, el('span', {}, 'Key'), el('b', { className: 'mono' }, cloud.encryption.kid.slice(0, 11))) : null,
           el('p', {}, 'Sessions are encrypted in Claude before they are sent, and backups before they go to Google Drive. Only your Macs hold the key; the scry server sees sizes and times, never content. Your recovery code unlocks the key on a new Mac.'),
+          cloud.encryption && cloud.encryption.state === 'ready' ? el('div', { className: 'kv' }, el('span', {}, 'Recovery code in Google Drive'),
+            el('b', {}, cloud.encryption.codeInDrive ? 'On · signing in is enough to recover' : 'Off · you need the code')) : null,
+          cloud.encryption && cloud.encryption.driveCodeError ? el('div', { className: 'error' }, `Could not update the code in Google Drive: ${cloud.encryption.driveCodeError}`) : null,
           el('div', { className: 'acct-row' },
             cloud.encryption && cloud.encryption.state === 'needs-recovery'
               ? el('button', { className: 'primary', type: 'button', onclick: recoverDialog }, 'Enter recovery code')
               : el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
-                if (!confirm('Make a new recovery code? The current one stops working. Your sessions, key and tokens stay as they are.')) return;
+                if (!confirm(`Make a new recovery code? The current one stops working${cloud.encryption.codeInDrive ? ' (the copy in Google Drive is updated)' : ''}. Your sessions, key and tokens stay as they are.`)) return;
                 const r = await cloudAction('new-recovery-code');
                 if (r.error) { alert(r.error); return; }
                 recoveryCodeDialog(r.code, false);
-              } }, 'New recovery code')),
+              } }, 'New recovery code'),
+            cloud.encryption && cloud.encryption.state === 'ready'
+              ? el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
+                let r;
+                if (cloud.encryption.codeInDrive) {
+                  if (!confirm('Remove the recovery code from your Google Drive? You will need to type it to recover on a new Mac.')) return;
+                  r = await cloudAction('recovery-code-drive', { on: false });
+                } else {
+                  const code = prompt('Keep your recovery code in Google Drive, so that signing in is enough to recover on a new Mac?\n\nScry still cannot read your sessions, but anyone who gets into your Google account could.\n\nEnter your recovery code (lost it? use New recovery code instead):');
+                  if (!code) return;
+                  r = await cloudAction('recovery-code-drive', { on: true, code });
+                }
+                if (r.error) alert(r.error);
+                await loadCloud(true);
+              } }, cloud.encryption.codeInDrive ? 'Remove from Google Drive' : 'Keep in Google Drive…')
+              : null),
         ),
         el('div', { className: 'acct-sec' },
           el('h3', {}, 'Google Drive backup'),

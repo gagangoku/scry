@@ -64,9 +64,26 @@ The scheme is in [`lib/e2e.js`](lib/e2e.js) (Mac app; the plugin's copy is in
   user's own machines). A malicious app or plugin *build* could exfiltrate;
   that is the trust anyone places in the software they install.
 
+### Keeping the recovery code in Google Drive (opt-in)
+
+When the code is shown, **Also keep it in my Google Drive** (off by
+default; later, **Account → Keep in Google Drive…**, which asks for the
+code) saves it as `scry-recovery-code.json` in the same hidden app folder as
+the backup. A new Mac then unlocks by signing in alone: it finds the code,
+opens the escrow, and restores the backup. New recovery codes and starting
+over update the Drive copy; **Remove from Google Drive** deletes it. A copy
+for a key the account no longer uses is ignored.
+
+The trade: the scry server still cannot read anything (it never has Drive
+access), but anyone who gets into the user's Google account can, since the
+backup and the code are then side by side. Without it, a stolen Google
+account gets only an encrypted backup.
+
 ### Recovering after the app (or the Mac) is gone
 
-What the user needs: **the same Google account** and **the recovery code**.
+What the user needs: **the same Google account** and **the recovery code**
+(or only the Google account, with the code kept in Drive: sign in and the
+app unlocks and restores by itself).
 
 1. Install Scry (the DMG from usescry.com) and **Sign in** with the same
    Google account.
