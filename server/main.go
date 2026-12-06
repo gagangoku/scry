@@ -13,7 +13,7 @@
 //	SCRY_GOOGLE_CLIENT_ID          OAuth client of the /app page (required)
 //	SCRY_GOOGLE_DESKTOP_CLIENT_ID  OAuth client of the Mac app
 //	SCRY_ADMIN_EMAILS              ','-separated admin Google emails
-//	SCRY_PUBLIC_URL                e.g. https://scry.teltrix.ai
+//	SCRY_PUBLIC_URL                e.g. https://usescry.com
 //	SCRY_FREE_MB (20), SCRY_SPOOL_MB (50), SCRY_PRICE_PER_GB_MONTH_USD (10)
 //	LAUNCHDARKLY_SDK_KEY           server-side SDK key: the minimum Mac app version is
 //	                               the string flag scry-mac-min-version

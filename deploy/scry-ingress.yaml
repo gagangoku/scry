@@ -1,0 +1,56 @@
+# kind: Ingress
+# apiVersion: networking.k8s.io/v1
+# metadata:
+#   name: scry-ingress
+# spec:
+#   tls:
+#     - hosts:
+#         - usescry.com
+#       secretName: secret-teltrix-20260310
+#   ingressClassName: traefik
+#   rules:
+#     - host: usescry.com
+#       http:
+#         paths:
+#           - path: /
+#             pathType: Prefix
+#             backend:
+#               service:
+#                 name: scry
+#                 port:
+#                   number: 9999
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: scry-ingress
+  namespace: default
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - usescry.com
+        - www.usescry.com
+      secretName: usescry-tls
+  rules:
+    - host: usescry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
+    - host: www.usescry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999

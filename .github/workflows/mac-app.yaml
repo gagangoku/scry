@@ -86,7 +86,7 @@ jobs:
             "commit": "${{ github.sha }}",
             "ref": "${{ github.ref_name }}",
             "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "serverUrl": "https://scry.teltrix.ai",
+            "serverUrl": "https://usescry.com",
             "googleClientId": "${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}",
             "googleClientSecret": "${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}"
           }

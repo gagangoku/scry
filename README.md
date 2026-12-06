@@ -59,7 +59,7 @@ Configured by environment:
 | `SCRY_GOOGLE_CLIENT_ID` | OAuth client (*Web application*) of the `/app` page. Required. |
 | `SCRY_GOOGLE_DESKTOP_CLIENT_ID` | OAuth client (*Desktop app*) of the Mac app; its ID tokens are accepted too. |
 | `SCRY_ADMIN_EMAILS` | `,`-separated Google emails: unmetered, see every user's usage, can add storage by hand. |
-| `SCRY_PUBLIC_URL` | e.g. `https://scry.teltrix.ai`: Secure cookies, Stripe return URLs. |
+| `SCRY_PUBLIC_URL` | e.g. `https://usescry.com`: Secure cookies, Stripe return URLs. |
 | `SCRY_DATA_DIR` | `scry.db` and the spool (`/data`). |
 | `SCRY_PUBLIC_DIR`, `SCRY_PLUGIN_DIR` | `public/` and `claude-chat-logger/` (set in the Docker image). |
 | `LAUNCHDARKLY_SDK_KEY` | Server-side SDK key; the minimum Mac app version is the string flag `scry-mac-min-version`. |
@@ -349,12 +349,12 @@ The `Dockerfile` builds the Go server into a static binary on distroless
 `.github/workflows/docker.yaml` runs the Go tests and the app's tests, then
 pushes `teltrix/scry:latest` and `:<sha>` on every push to `master`.
 `deploy/hetzner.yaml` runs it on Kubernetes behind Traefik at
-`scry.teltrix.ai`; its header lists the `scry-env` secret's keys.
+`usescry.com`; its header lists the `scry-env` secret's keys.
 
 Setup:
 
 1. Google Cloud Console: an OAuth client of type *Web application* with
-   `https://scry.teltrix.ai` as an authorized JavaScript origin
+   `https://usescry.com` as an authorized JavaScript origin
    (`SCRY_GOOGLE_CLIENT_ID`), and one of type *Desktop app*
    (`SCRY_GOOGLE_DESKTOP_CLIENT_ID`, and the repository secrets for the Mac
    build). Enable the Google Drive API, and add the `drive.appdata` scope to

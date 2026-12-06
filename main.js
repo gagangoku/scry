@@ -31,7 +31,7 @@ const CONFIG = {
   // The scry server this app syncs from, and the Google OAuth client
   // ("Desktop app" type) used to sign in and back up to Drive. CI stamps the
   // client into build-info.json from repository secrets; env overrides for dev.
-  SERVER_URL: process.env.SCRY_SERVER_URL || BUILD_INFO.serverUrl || 'https://scry.teltrix.ai',
+  SERVER_URL: process.env.SCRY_SERVER_URL || BUILD_INFO.serverUrl || 'https://usescry.com',
   GOOGLE_CLIENT_ID: process.env.SCRY_GOOGLE_DESKTOP_CLIENT_ID || BUILD_INFO.googleClientId || '',
   GOOGLE_CLIENT_SECRET: process.env.SCRY_GOOGLE_DESKTOP_CLIENT_SECRET || BUILD_INFO.googleClientSecret || '',
 };
