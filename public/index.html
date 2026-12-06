@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Scry: search every Claude Code session</title>
-  <meta name="description" content="Scry records every Claude Code prompt, response, thinking block and tool call across your machines and cloud sessions, syncs them to your Mac and makes all of it searchable. First 20 MB free." />
+  <meta name="description" content="Scry records every Claude Code prompt, response, thinking block and tool call across your machines and cloud sessions, syncs them to your Mac end-to-end encrypted and makes all of it searchable. First 20 MB free." />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -344,7 +344,7 @@
         <a class="btn" href="#download"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.19-1.73-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.1 8.79.73 1.06 1.6 2.25 2.74 2.21 1.1-.04 1.52-.71 2.85-.71 1.33 0 1.7.71 2.87.69 1.18-.02 1.93-1.08 2.66-2.14.84-1.23 1.18-2.42 1.2-2.48-.03-.01-2.3-.88-2.32-3.5zM14.18 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.07 1.96-.49 2.56-1.21z"/></svg>Download for macOS</a>
         <a class="btn" href="#how">Set up in 3 steps</a>
       </div>
-      <div class="hero-note">First 20 MB free · Searched on your Mac · Backed up to your own Google Drive</div>
+      <div class="hero-note">First 20 MB free · End-to-end encrypted · Searched on your Mac · Backed up to your own Google Drive</div>
 
       <div class="mock-wrap reveal">
         <div class="mock" aria-label="Scry sessions viewer preview" role="img">
@@ -530,7 +530,7 @@
                 <pre id="unquarantine"><span class="c-k">xattr</span> -dr com.apple.quarantine /Applications/Scry.app</pre>
               </div>
             </div></li>
-            <li><div><b>Sign in with Google.</b> Click <b>Sign in to sync</b>: sessions start arriving within seconds, and Scry keeps syncing whenever it runs, also with the window closed.</div></li>
+            <li><div><b>Sign in with Google.</b> Click <b>Sign in to sync</b>. The first time, Scry sets up your encryption key and shows a <b>recovery code</b>: keep it somewhere safe, it's what unlocks your sessions on a new Mac. Then sessions start arriving within seconds, and Scry keeps syncing whenever it runs, also with the window closed.</div></li>
           </ol>
         </div>
       </div>
@@ -540,16 +540,17 @@
       <div class="wrap split">
         <div class="reveal">
           <div class="eyebrow">Private by design</div>
-          <h2>Your transcripts live on your Mac, not on our servers.</h2>
-          <p class="sec-lede">Agent conversations are full of code, credentials in error messages, and design decisions. The server is only a mailbox: it holds what your Mac has not picked up yet, and deletes it the moment it has.</p>
+          <h2>End-to-end encrypted. We can't read your sessions.</h2>
+          <p class="sec-lede">Agent conversations are full of code, credentials in error messages, and design decisions. Every line is encrypted inside Claude Code before it is sent, to a key only your Macs hold. The server is a mailbox for ciphertext: it holds what your Mac has not picked up yet, and deletes it the moment it has.</p>
           <ul class="checks">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg><span><b>End-to-end encrypted.</b> Sessions are encrypted (AES-256-GCM) before they leave Claude Code and decrypted only on your Mac. Neither the server nor its admins can read them.</span></li>
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg><span><b>Deleted once synced.</b> The server keeps at most 50 MB per user, only until your Mac has it.</span></li>
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg><span><b>Search runs locally.</b> There is no search on the web: your sessions are indexed and searched on your Mac.</span></li>
-            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg><span><b>Backed up to your own Drive.</b> Daily or weekly, to a private app folder in your Google Drive, like WhatsApp. Restore on a new Mac in one click.</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg><span><b>Backed up to your own Drive.</b> Daily or weekly, encrypted, to a private app folder in your Google Drive, like WhatsApp. Restore on a new Mac with your recovery code.</span></li>
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg><span><b>No lock-in.</b> Sessions are plain JSONL files in <code class="mono">~/.jsonl-sessions</code> you can grep, copy or move.</span></li>
           </ul>
         </div>
-        <div class="arch reveal" aria-label="Claude Code sessions send turns to the Scry server, which hands them to Scry for Mac and deletes them; the Mac backs up to Google Drive">
+        <div class="arch reveal" aria-label="Claude Code sessions send encrypted turns to the Scry server, which hands them to Scry for Mac and deletes them; only the Mac decrypts them, and it backs up to Google Drive encrypted">
           <svg viewBox="0 0 440 340" fill="none" role="img">
             <defs>
               <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d8cff"/><stop offset="1" stop-color="#8b6dff"/></linearGradient>
@@ -569,20 +570,20 @@
               <path d="M162 47 C 220 47, 220 112, 268 116" fill="none" stroke="var(--faint)" stroke-width="1.5" marker-end="url(#ah)"/>
               <path d="M162 121 L 268 121" fill="none" stroke="var(--faint)" stroke-width="1.5" marker-end="url(#ah)"/>
               <path d="M162 195 C 220 195, 220 130, 268 126" fill="none" stroke="var(--faint)" stroke-width="1.5" marker-end="url(#ah)"/>
-              <text x="214" y="140" text-anchor="middle" fill="var(--faint)" font-size="10.5" class="mono">POST /ingest</text>
+              <text x="214" y="140" text-anchor="middle" fill="var(--faint)" font-size="10.5" class="mono">encrypted</text>
 
               <rect x="272" y="84" width="158" height="74" rx="14" fill="url(#g1)"/>
               <text x="351" y="116" text-anchor="middle" font-weight="700" fill="#fff" font-size="15">Scry server</text>
-              <text x="351" y="136" text-anchor="middle" fill="#fff" opacity=".85" font-size="11.5">holds unsynced only</text>
+              <text x="351" y="136" text-anchor="middle" fill="#fff" opacity=".85" font-size="11.5">ciphertext only</text>
 
               <path d="M272 140 C 220 160, 200 250, 166 278" fill="none" stroke="var(--faint)" stroke-width="1.5" marker-end="url(#ah)"/>
               <text x="236" y="236" text-anchor="middle" fill="var(--faint)" font-size="10.5" class="mono">sync, then delete</text>
               <rect x="10" y="262" width="150" height="54" rx="11" fill="var(--accent-soft)" stroke="var(--accent)"/>
               <text x="85" y="285" text-anchor="middle" font-weight="600">Scry for Mac</text>
-              <text x="85" y="303" text-anchor="middle" fill="var(--muted)" font-size="11.5">sync, index, search</text>
+              <text x="85" y="303" text-anchor="middle" fill="var(--muted)" font-size="11.5">decrypt, index, search</text>
 
               <path d="M162 289 L 277 289" fill="none" stroke="var(--faint)" stroke-width="1.5" marker-end="url(#ah)"/>
-              <text x="220" y="281" text-anchor="middle" fill="var(--faint)" font-size="10.5" class="mono">backup</text>
+              <text x="220" y="281" text-anchor="middle" fill="var(--faint)" font-size="10.5" class="mono">encrypted backup</text>
               <rect x="281" y="265" width="150" height="48" rx="11" fill="var(--panel-2)" stroke="var(--border-strong)"/>
               <text x="356" y="294" text-anchor="middle" font-weight="600">Your Google Drive</text>
             </g>
@@ -631,6 +632,14 @@
           <details>
             <summary>What happens if the Scry server is down?</summary>
             <p>The plugin warns once per session and keeps logging to a local file (<code>~/.claude/chat-log.jsonl</code>), so Claude Code keeps working normally. If your Mac has been offline for a while, the server holds up to 50 MB for you, then asks the plugin to wait until the Scry app syncs.</p>
+          </details>
+          <details>
+            <summary>Can Scry read my sessions?</summary>
+            <p>No. Each line is encrypted inside Claude Code, to a key that only your Macs hold, before it is sent. The server stores and forwards ciphertext and refuses anything unencrypted. It sees only what it needs to route and meter: your account, project names, session ids, and how many lines arrived, how big and when. Your Google Drive backups are encrypted too.</p>
+          </details>
+          <details>
+            <summary>What if I lose my Mac or reinstall?</summary>
+            <p>Install Scry, sign in with the same Google account and enter your recovery code: the app unlocks your key, restores your Drive backup and syncs what waited on the server. You can also opt in to keeping the code in your Google Drive, so a new Mac unlocks by signing in alone. Without the code and with no Mac that still has the key, encrypted sessions can't be read again, by you or by us.</p>
           </details>
           <details>
             <summary>Can I keep work and personal sessions separate?</summary>
