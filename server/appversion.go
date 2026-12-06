@@ -24,6 +24,9 @@ import (
 //   - latest: the newest build, read from the latest.json that the "Build
 //     macOS app" workflow uploads to the mac-latest release. An app below it
 //     is offered the update but keeps working.
+//   - bundle: latest.json's code bundle manifest, when the build published
+//     one (see lib/bundle.js in the app). Passed on as is: the app checks
+//     its signature and decides whether it can run it instead of a new DMG.
 // SCRY_MAC_MIN_VERSION and SCRY_MAC_LATEST_VERSION override both (local
 // development, tests). When LaunchDarkly or the release is unreachable,
 // the minimum is "none" (no app is ever locked out by an outage) and the
@@ -143,6 +146,8 @@ type LatestInfo struct {
 	Build   string `json:"build,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	BuiltAt string `json:"builtAt,omitempty"`
+	// The signed code bundle manifest; opaque to the server.
+	Bundle json.RawMessage `json:"bundle,omitempty"`
 }
 
 // LatestSource reads latest.json from URL every `every`, keeping the last
@@ -194,6 +199,15 @@ func (l *LatestSource) Refresh() error {
 		if len(info.Notes) > 2000 {
 			info.Notes = info.Notes[:2000]
 		}
+		// A bundle that is not a JSON object is dropped, not fatal: the
+		// update is then offered as a DMG only.
+		if len(info.Bundle) > 0 {
+			var obj map[string]any
+			if json.Unmarshal(info.Bundle, &obj) != nil || len(info.Bundle) > 16*1024 {
+				log.Printf("scry: latest.json: ignoring a malformed bundle")
+				info.Bundle = nil
+			}
+		}
 		l.mu.Lock()
 		l.info, l.fetchedAt, l.err = info, time.Now(), ""
 		l.mu.Unlock()
@@ -233,7 +247,8 @@ type AppPolicy struct {
 	Notes    string            `json:"notes"`
 	BuiltAt  string            `json:"builtAt,omitempty"`
 	Download map[string]string `json:"download"` // arch -> DMG URL
-	Sources  map[string]string `json:"sources"`  // where minimum and latest come from
+	Bundle   json.RawMessage   `json:"bundle,omitempty"`
+	Sources  map[string]string `json:"sources"` // where minimum and latest come from
 }
 
 func (s *Server) appPolicy() AppPolicy {
@@ -250,6 +265,7 @@ func (s *Server) appPolicy() AppPolicy {
 		Latest:  latest.Version,
 		Notes:   latest.Notes,
 		BuiltAt: latest.BuiltAt,
+		Bundle:  latest.Bundle,
 		Download: map[string]string{
 			"arm64": s.cfg.MacDownloadArm64,
 			"x64":   s.cfg.MacDownloadX64,
@@ -262,7 +278,7 @@ func (s *Server) appPolicy() AppPolicy {
 // must (required) or may (available) update. Public: the app checks it signed out too.
 func (s *Server) handleMacVersion(w http.ResponseWriter, r *http.Request) {
 	p := s.appPolicy()
-	out := map[string]any{"minimum": p.Minimum, "latest": p.Latest, "notes": p.Notes, "builtAt": p.BuiltAt, "download": p.Download, "sources": p.Sources}
+	out := map[string]any{"minimum": p.Minimum, "latest": p.Latest, "notes": p.Notes, "builtAt": p.BuiltAt, "download": p.Download, "sources": p.Sources, "bundle": nullable(p.Bundle)}
 	if v := r.URL.Query().Get("version"); v != "" {
 		out["version"] = v
 		out["required"] = below(v, p.Minimum)
@@ -285,10 +301,19 @@ func (s *Server) requireAppVersion(next http.Handler) http.Handler {
 					"latest":   p.Latest,
 					"notes":    p.Notes,
 					"download": p.Download,
+					"bundle":   nullable(p.Bundle),
 				})
 				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// nullable answers raw JSON, or JSON null when there is none.
+func nullable(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage("null")
+	}
+	return raw
 }
