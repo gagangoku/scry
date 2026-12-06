@@ -280,6 +280,28 @@ async function setupTests() {
     assert.strictEqual(st.embedded, st.chunks);
     client.stop();
   }
+  if (modelAvailable()) {
+    // While sessions are being embedded, the index process still answers
+    // (it answered only once the whole run was done, so the app's status
+    // chip vanished after a reload and searches hung).
+    const bulk = path.join(tmp, 'bulk');
+    for (let i = 0; i < 60; i++) {
+      loggerSession(path.join(bulk, 'p', `s${i}.jsonl`), Array.from({ length: 5 }, (_, j) => [at(12, 1, 10 + j), `Session ${i} turn ${j}: ${'refactor the parser and the sync loop '.repeat(8)}`, 'Done.']));
+    }
+    const dir2 = path.join(tmp, 'app2', 'models', 'bge-small-en-v1.5');
+    fs.cpSync(DEFAULT_MODEL_DIR, dir2, { recursive: true });
+    client = new IndexClient({ file: path.join(tmp, 'w3.json'), semanticFile: path.join(tmp, 's3.json'), modelDir: dir2, dirs: [bulk] });
+    await client.update();
+    for (let i = 0; i < 100 && ((st = await client.smartStatus()).embedded === 0); i++) await new Promise((res) => setTimeout(res, 100));
+    assert.strictEqual(st.phase, 'indexing', JSON.stringify(st));
+    const t0 = Date.now();
+    const mid = await client.smartStatus();
+    const found = await client.smart({ query: 'parser refactor' });
+    const took = Date.now() - t0;
+    assert.ok(took < 3000, `status and search answered in ${took} ms while indexing`);
+    assert.ok(mid.embedded < mid.chunks && found.results.length, JSON.stringify(mid));
+    client.stop();
+  }
   // Without a smart index the status route answers 503.
   const plain = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html') });
   assert.strictEqual((await fetch(`http://127.0.0.1:${plain.address().port}/smart/status`)).status, 503);
