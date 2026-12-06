@@ -269,6 +269,10 @@
     .arch { padding: 28px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel); }
     .arch svg { width: 100%; height: auto; display: block; }
     .arch text { font-family: inherit; }
+    .e2e-h { font-size: 20px; letter-spacing: -.015em; margin: 64px 0 18px; }
+    .e2e-more { margin: 18px 0 0; font-size: 15.5px; }
+    .e2e-more a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .e2e-more a:hover { text-decoration: underline; }
 
     /* ---------- faq ---------- */
     .faq { max-width: 780px; margin: 0 auto; }
@@ -591,6 +595,15 @@
           </svg>
         </div>
       </div>
+      <div class="wrap">
+        <h3 class="e2e-h reveal">How it works, in 3 steps</h3>
+        <div class="grid e2e-steps reveal">
+          <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="12" r="4.5"/><path d="M12 12h10M18.5 12v3.5M21.5 12v2.5"/></svg></div><h3>1. Your Mac makes the keys</h3><p>A key pair is made on your Mac. The private key stays there. The server only gets the public key, which can encrypt but never decrypt.</p></div>
+          <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg></div><h3>2. Claude Code encrypts</h3><p>The Scry plugin encrypts every prompt and reply with your public key before it leaves Claude Code.</p></div>
+          <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>3. Only your Mac decrypts</h3><p>The server holds lines it cannot open, and deletes them once your Mac has them. Your Mac decrypts with its private key.</p></div>
+        </div>
+        <p class="e2e-more reveal"><a href="/blog/how-e2e-encryption-works">Read how end-to-end encryption works, with diagrams →</a></p>
+      </div>
     </section>
 
     <section id="pricing">
@@ -636,7 +649,7 @@
           </details>
           <details>
             <summary>Can Scry read my sessions?</summary>
-            <p>No. Each line is encrypted inside Claude Code, to a key that only your Macs hold, before it is sent. The server stores and forwards ciphertext and refuses anything unencrypted. It sees only what it needs to route and meter: your account, project names, session ids, and how many lines arrived, how big and when. Your Google Drive backups are encrypted too. Scry is <a href="https://github.com/gagangoku/scry" target="_blank" rel="noopener">open source</a>, so you can check all of this in the code yourself.</p>
+            <p>No. Each line is encrypted inside Claude Code, to a key that only your Macs hold, before it is sent. The server stores and forwards ciphertext and refuses anything unencrypted. It sees only what it needs to route and meter: your account, project names, session ids, and how many lines arrived, how big and when. Your Google Drive backups are encrypted too. Scry is <a href="https://github.com/gagangoku/scry" target="_blank" rel="noopener">open source</a>, so you can check all of this in the code yourself. <a href="/blog/how-e2e-encryption-works">Read how it works</a>.</p>
           </details>
           <details>
             <summary>What if I lose my Mac or reinstall?</summary>
@@ -678,6 +691,7 @@
         <a href="#features">Features</a>
         <a href="#how">Setup</a>
         <a href="#download">Mac app</a>
+        <a href="/blog">Blog</a>
         <a href="/healthz">Status</a>
         <a href="#pricing">Pricing</a>
         <a href="/app">Account</a>

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 270" role="img">
+    <title>Scry for Mac makes a key pair. It sends the public key and a copy of the private key locked with the recovery code to the Scry server. It keeps the private key in the Keychain on your Mac. It shows the recovery code to you.</title>
+  <style>
+    svg { --panel-2: #1a1f2b; --border-strong: #2f374a; --text: #e8eaf1; --muted: #9198ab; --faint: #626a7e;
+  --accent: #6d8cff; --accent-soft: rgba(109,140,255,.14); --pub: #4fc08d; --pub-soft: rgba(79,192,141,.14);
+  --priv: #a68bff; --priv-soft: rgba(139,109,255,.16); --bad: #f07a6e; --bad-soft: rgba(240,122,110,.13); }
+    @media (prefers-color-scheme: light) {
+  svg { --panel-2: #f3f5fa; --border-strong: #cfd5e3; --text: #151925; --muted: #5b6377; --faint: #8c94a7;
+    --accent: #4f6ef7; --accent-soft: rgba(79,110,247,.1); --pub: #1b8a5a; --pub-soft: rgba(27,138,90,.1);
+    --priv: #7650f0; --priv-soft: rgba(118,80,240,.1); --bad: #c8463a; --bad-soft: rgba(200,70,58,.09); }
+    }
+    text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .bx { fill: var(--panel-2); stroke: var(--border-strong); }
+    .bx-acc { fill: var(--accent-soft); stroke: var(--accent); }
+    .bx-pub { fill: var(--pub-soft); stroke: var(--pub); }
+    .bx-priv { fill: var(--priv-soft); stroke: var(--priv); }
+    .bx-bad { fill: var(--bad-soft); stroke: var(--bad); }
+    .t { fill: var(--text); font-weight: 600; font-size: 15px; }
+    .s { fill: var(--muted); font-size: 12.5px; }
+    .lbl { fill: var(--faint); font-size: 11.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ln { stroke: var(--faint); stroke-width: 1.6; fill: none; }
+    .k-pub { color: var(--pub); } .k-priv { color: var(--priv); } .k-bad { color: var(--bad); } .k-acc { color: var(--accent); }
+  </style>
+  <defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0l10 5-10 5z" fill="var(--faint)"/></marker>
+  <symbol id="key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="12" r="4.5"/><path d="M12 12h10M18.5 12v3.5M21.5 12v2.5"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-7"/></symbol>
+  <symbol id="no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8.5 8.5 7 7m0-7-7 7"/></symbol>
+    </defs>
+    <rect class="bx-acc" x="1" y="80" width="200" height="110" rx="14"/>
+    <text class="t" x="101" y="110" text-anchor="middle">Scry for Mac</text>
+    <text class="s" x="101" y="128" text-anchor="middle">makes a key pair</text>
+    <use href="#key" class="k-pub" x="68" y="140" width="30" height="30"/>
+    <use href="#key" class="k-priv" x="104" y="140" width="30" height="30"/>
+
+    <path class="ln" d="M204 112 C 300 112, 330 45, 418 45" marker-end="url(#ah)"/>
+    <text class="lbl" x="300" y="66" text-anchor="middle">public key + locked copy</text>
+    <path class="ln" d="M204 135 H 418" marker-end="url(#ah)"/>
+    <text class="lbl" x="310" y="128" text-anchor="middle">private key</text>
+    <path class="ln" d="M204 158 C 300 158, 330 225, 418 225" marker-end="url(#ah)"/>
+    <text class="lbl" x="300" y="214" text-anchor="middle">recovery code</text>
+
+    <rect class="bx" x="421" y="1" width="258" height="88" rx="14"/>
+    <text class="t" x="441" y="28">Scry server</text>
+    <use href="#key" class="k-pub" x="441" y="42" width="22" height="22"/>
+    <text class="s" x="469" y="58">your public key</text>
+    <use href="#lock" class="k-priv" x="565" y="42" width="22" height="22"/>
+    <text class="s" x="592" y="58">locked copy</text>
+    <text class="lbl" x="441" y="78">It cannot open the locked copy.</text>
+
+    <rect class="bx-priv" x="421" y="100" width="258" height="70" rx="14"/>
+    <text class="t" x="441" y="127">Your Mac (Keychain)</text>
+    <use href="#key" class="k-priv" x="441" y="135" width="22" height="22"/>
+    <text class="s" x="469" y="151">your private key, kept here</text>
+
+    <rect class="bx" x="421" y="185" width="258" height="80" rx="14"/>
+    <text class="t" x="441" y="212">You</text>
+    <text class="s mono" x="441" y="232">7K3Q-M9XA-…-R2VD</text>
+    <text class="lbl" x="441" y="252">Write it down. Keep it safe.</text>
+  </svg>

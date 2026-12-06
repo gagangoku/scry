@@ -210,6 +210,10 @@ Cloud Storage (`deploy/backup-gcs.yaml`); the header of
 - `GET /` landing page, `GET /app` account page (sign-in, storage and buying
   it, projects and tokens, sync status, admin users), `GET /plugin`,
   `GET /healthz`, `GET /version`, favicons: public.
+- `GET /blog` lists the posts, `GET /blog/<slug>` renders
+  `public/blog/<slug>.md` (front matter `title`, `description`, `date`) into
+  `public/blog/layout.html`, and `GET /blog/img/<name>` serves its images
+  from `public/blog/img/`. To add a post, add a markdown file: no code changes.
 - `GET /auth/config`; `POST /auth/google {credential, device?}`: verifies a
   Google ID token (RS256 against Google's keys, audience, issuer, expiry,
   verified email). A browser gets a 30-day `HttpOnly` `SameSite=Lax` cookie;
