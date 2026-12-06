@@ -88,7 +88,24 @@
     .nav-links { display: flex; gap: 22px; margin-right: auto; }
     .nav-links a { color: var(--muted); text-decoration: none; font-size: 14.5px; }
     .nav-links a:hover { color: var(--text); }
-    @media (max-width: 760px) { .nav-links { display: none; } nav.top .wrap { justify-content: space-between; } }
+    .menu-btn { display: none; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); cursor: pointer; }
+    .menu-btn svg { width: 20px; height: 20px; }
+    .menu-btn .x, nav.top.open .menu-btn .bars { display: none; }
+    nav.top.open .menu-btn .x { display: block; }
+    @media (max-width: 760px) {
+      nav.top .wrap { gap: 10px; }
+      nav.top .wrap > .btn { margin-left: auto; }
+      .menu-btn { display: grid; }
+      .nav-links { display: none; }
+      nav.top.open { border-bottom-color: var(--border); }
+      nav.top.open .nav-links {
+        display: flex; flex-direction: column; gap: 0; position: absolute; top: 64px; left: 0; right: 0;
+        padding: 8px 24px 16px; background: var(--bg); border-bottom: 1px solid var(--border);
+        box-shadow: 0 18px 40px -18px rgba(0,0,0,.5);
+      }
+      nav.top.open .nav-links a { padding: 12px 0; font-size: 16px; color: var(--text); border-bottom: 1px solid var(--border); }
+      nav.top.open .nav-links a:last-child { border-bottom: 0; }
+    }
 
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -322,7 +339,7 @@
   <nav class="top" id="nav">
     <div class="wrap">
       <a class="logo" href="/"><img src="/favicon.svg" alt="" />Scry</a>
-      <div class="nav-links">
+      <div class="nav-links" id="nav-links">
         <a href="#features">Features</a>
         <a href="#how">How it works</a>
         <a href="#download">Mac app</a>
@@ -334,6 +351,10 @@
       <a class="btn sm primary" href="/app">Sign in
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </a>
+      <button class="menu-btn" id="menu-btn" type="button" aria-label="Menu" aria-controls="nav-links" aria-expanded="false">
+        <svg class="bars" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
     </div>
   </nav>
 
@@ -717,6 +738,14 @@
 
     const nav = document.getElementById('nav');
     const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
+    // Phone menu: the nav links drop down under the bar; any link, a tap
+    // outside or Escape closes it.
+    const menuBtn = document.getElementById('menu-btn');
+    const setMenu = (open) => { nav.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', String(open)); };
+    menuBtn.addEventListener('click', () => setMenu(!nav.classList.contains('open')));
+    document.getElementById('nav-links').addEventListener('click', (e) => { if (e.target.closest('a')) setMenu(false); });
+    document.addEventListener('click', (e) => { if (!nav.contains(e.target)) setMenu(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('open')) { setMenu(false); menuBtn.focus(); } });
     addEventListener('scroll', onScroll, { passive: true }); onScroll();
 
     const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => {
