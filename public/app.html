@@ -473,12 +473,21 @@
       return data;
     };
     // createProject / rotateToken answer { name, token, createdAt } or { error }.
-    // Signed in to the scry server (desktop app), projects and tokens live
-    // there; otherwise they are this machine's local ingest projects.
+    // In the desktop app, projects and tokens live on the scry server
+    // (https://usescry.com): Claude sessions in the cloud cannot reach this
+    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
+    // Elsewhere (a self-hosted node server) they are local ingest projects.
+    async function viaCloud(cloudPath, localPath, body) {
+      if (!cloud) return postJson(localPath, body);
+      if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
+      if (!cloud.signedIn) await signIn();
+      if (cloudOn()) return postJson(cloudPath, body);
+      return { error: 'Sign in to Scry first: projects and tokens are created on the scry server.' };
+    }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => postJson(cloudOn() ? 'cloud/create-project' : 'projects', { name }),
-      rotateToken: (name) => postJson(cloudOn() ? 'cloud/token' : 'projects/token', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
       sessions: (project) => getJson('sessions?' + projParam(project)),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
@@ -915,9 +924,16 @@
       const b = $('account');
       const banner = $('banner');
       banner.hidden = true;
-      if (!cloud || !cloud.configured) { b.hidden = true; return; }
+      if (!cloud) { b.hidden = true; return; }
       b.hidden = false;
       b.innerHTML = '';
+      if (!cloud.configured) {
+        b.className = 'usage signin';
+        b.append('Sign-in unavailable');
+        b.title = 'This build of Scry has no Google sign-in configured, so it cannot sync or create projects on the scry server. Download the latest Scry from usescry.com.';
+        b.onclick = aboutDialog;
+        return;
+      }
       if (!cloud.signedIn) {
         b.className = 'usage signin';
         b.append(cloud.needsSignIn ? 'Sign in again' : 'Sign in to sync');
@@ -1480,7 +1496,12 @@
           row('Server', cloud.serverUrl),
           row('Account', cloud.account ? cloud.account.email : 'Not signed in'),
           row('Sessions folder', cloud.dataDir),
-          row('Sync', cloud.signedIn ? syncLabel(cloud.sync) : ''),
+          row('Sync', cloud.signedIn ? syncLabel(cloud.sync) : cloud.configured ? '' : 'Off: no Google sign-in in this build'),
+        ) : null,
+        b.logFile ? el('div', { className: 'acct-sec' },
+          el('div', { className: 'kv' }, el('span', {}, 'Log file'),
+            el('b', { className: 'mono' }, b.logFile.replace(/^\/Users\/[^/]+/, '~'), ' ',
+              el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('show-log') }, 'Show in Finder'))),
         ) : null,
         el('div', { className: 'actions' },
           cloud && u && u.available ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,

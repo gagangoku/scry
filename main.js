@@ -6,12 +6,18 @@ const { loadBuildInfo } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
 const { Cloud } = require('./lib/cloud');
+const { teeConsoleToFile } = require('./lib/log-file');
+
+// ~/Library/Logs/Scry/scry.log on macOS: everything the app logs, including
+// sync, sign-in and update errors. About Scry shows the path.
+const LOG_FILE = teeConsoleToFile(path.join(app.getPath('logs'), 'scry.log'));
 
 const BUILD_INFO = {
   ...loadBuildInfo(),
   app: 'mac',
   arch: process.arch,
   electron: process.versions.electron,
+  logFile: LOG_FILE,
 };
 
 // All configuration lives here.
@@ -82,6 +88,8 @@ app.whenReady().then(async () => {
     version: `build ${BUILD_INFO.build} · ${short} · ${BUILD_INFO.arch}`,
     credits: BUILD_INFO.builtAt ? `Built ${BUILD_INFO.builtAt}` : 'Development build',
   });
+  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}`);
+  if (!CONFIG.GOOGLE_CLIENT_ID) console.error('scry: this build has no Google client ID: sign-in, sync and backups are off');
   const appDir = app.getPath('userData');
   // The search index covers synced sessions and Claude Code's own transcripts.
   // It runs in its own process: loading, building and saving it takes seconds
@@ -114,6 +122,7 @@ app.whenReady().then(async () => {
     onTheme: (theme) => { nativeTheme.themeSource = theme; },
     arch: process.arch,
     openUrl: (url) => shell.openExternal(url),
+    showLogFile: () => shell.showItemInFolder(LOG_FILE),
     oauth: new GoogleOAuth({
       clientId: CONFIG.GOOGLE_CLIENT_ID,
       clientSecret: CONFIG.GOOGLE_CLIENT_SECRET,
