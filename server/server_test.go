@@ -104,6 +104,8 @@ func newFixture(t *testing.T, mutate func(*Config)) *fixture {
 	publicDir := t.TempDir()
 	os.WriteFile(filepath.Join(publicDir, "account.html"), []byte("<title>account</title>"), 0o644)
 	os.WriteFile(filepath.Join(publicDir, "index.html"), []byte("<title>landing</title>"), 0o644)
+	os.WriteFile(filepath.Join(publicDir, "terms.html"), []byte("<title>terms</title>"), 0o644)
+	os.WriteFile(filepath.Join(publicDir, "privacy.html"), []byte("<title>privacy</title>"), 0o644)
 	cfg := Config{
 		DataDir: f.dataDir, PublicDir: publicDir, PluginDir: pluginDir,
 		WebClientID: testClient, ClientIDs: []string{testClient, testDesktop},
@@ -229,6 +231,8 @@ func TestPublicRoutes(t *testing.T) {
 	expect(t, f.do("GET", "/healthz", nil, nil).status, 200, "healthz")
 	expect(t, string(f.do("GET", "/", nil, nil).body), "<title>landing</title>", "landing")
 	expect(t, string(f.do("GET", "/app", nil, nil).body), "<title>account</title>", "account page")
+	expect(t, string(f.do("GET", "/terms", nil, nil).body), "<title>terms</title>", "terms page")
+	expect(t, string(f.do("GET", "/privacy", nil, nil).body), "<title>privacy</title>", "privacy page")
 	r := f.do("GET", "/auth/config", nil, nil)
 	expect(t, r.json["google"], testClient, "client id")
 	expect(t, r.json["billing"], true, "billing")

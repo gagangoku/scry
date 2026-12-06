@@ -296,7 +296,14 @@
     footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
     footer a { text-decoration: none; color: var(--muted); }
     footer a:hover { color: var(--text); }
-    .foot-links { display: flex; gap: 20px; }
+    .foot-links { display: flex; gap: 20px; flex-wrap: wrap; }
+    .which { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+    @media (max-width: 760px) { .which { grid-template-columns: 1fr; } }
+    .which h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .which p a { color: var(--accent); }
+    .which code { background: var(--code-bg); padding: 1px 6px; border-radius: 5px; font-size: 13.5px; }
+    .chip { font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); letter-spacing: 0; }
+    .chip.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 
     .reveal { opacity: 0; transform: translateY(14px); transition: opacity .6s ease, transform .6s ease; }
     .reveal.in { opacity: 1; transform: none; }
@@ -442,7 +449,19 @@
         <div class="sec-head center reveal">
           <div class="eyebrow">How it works</div>
           <h2>Up and running in three steps.</h2>
-          <p class="sec-lede">A lightweight Claude Code plugin sends each turn to Scry, and the Mac app picks it up. No SDK, no code changes, no proxy in front of Claude.</p>
+          <p class="sec-lede">Where you run Claude Code decides what you set up. No SDK, no code changes, no proxy in front of Claude.</p>
+        </div>
+        <div class="which reveal">
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div>
+            <h3>Claude Code CLI on your Mac <span class="chip ok">No plugin needed</span></h3>
+            <p>Claude Code already saves every session to <code class="mono">~/.claude/projects</code> on disk. The Scry Mac app reads those transcripts directly and keeps its index current as you work. Just <a href="#download">install the Mac app</a>.</p>
+          </div>
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 13 3 3 0 0 0 6 19z"/></svg></div>
+            <h3>Claude Code on the web <span class="chip">Plugin required</span></h3>
+            <p>Cloud sessions run in short-lived containers, and their transcripts disappear with them. The Scry plugin sends each turn to Scry as it happens, and your Mac syncs it down. Follow the three steps below.</p>
+          </div>
         </div>
         <div class="steps">
           <div class="step reveal">
@@ -462,7 +481,7 @@
             <div>
               <div class="step-n"></div>
               <h3>Install the plugin</h3>
-              <p>Add this to your cloud environment's setup script, or install it locally. Scry serves the plugin itself, so there's nothing else to download.</p>
+              <p>Add this to your Claude Code on the web environment's setup script. Scry serves the plugin itself, so there's nothing else to download. (Running the CLI on a machine other than your Mac, like a Linux server? Install it there the same way.)</p>
             </div>
             <div class="code">
               <div class="code-h"><span>setup script</span><button class="copy" type="button" data-copy="setup">Copy</button></div>
@@ -476,7 +495,7 @@
             <div>
               <div class="step-n"></div>
               <h3>Point it at Scry</h3>
-              <p>Set four environment variables, with the token stored as a secret. Every new session logs to Scry from then on.</p>
+              <p>Set four environment variables in the same cloud environment, with the token stored as a secret. Every new cloud session logs to Scry from then on.</p>
             </div>
             <div class="code">
               <div class="code-h"><span>environment</span><button class="copy" type="button" data-copy="envvars">Copy</button></div>
@@ -606,6 +625,10 @@
             <p>Each user prompt when it's submitted, and each agent response when the turn ends, including streamed thinking and why the turn ended (completed, aborted or errored). Subagent turns are skipped. Raw Claude Code transcript files are understood too.</p>
           </details>
           <details>
+            <summary>Do I need the plugin?</summary>
+            <p>Only for Claude Code on the web. The Claude Code CLI on your Mac writes its transcripts to <code>~/.claude/projects</code>, and the Scry Mac app reads them straight from disk, so there's nothing to install. Cloud sessions run in containers that are thrown away, so the plugin sends their turns to Scry while they happen.</p>
+          </details>
+          <details>
             <summary>What happens if the Scry server is down?</summary>
             <p>The plugin warns once per session and keeps logging to a local file (<code>~/.claude/chat-log.jsonl</code>), so Claude Code keeps working normally. If your Mac has been offline for a while, the server holds up to 50 MB for you, then asks the plugin to wait until the Scry app syncs.</p>
           </details>
@@ -626,7 +649,7 @@
         <div class="final reveal">
           <img src="/favicon.svg" alt="" />
           <h2>See what your agents have been up to.</h2>
-          <p class="sec-lede">Install the Mac app, create a project, and your next Claude Code session shows up in Scry.</p>
+          <p class="sec-lede">Install the Mac app and your Claude Code CLI sessions show up right away. Add the plugin to your cloud environment and your web sessions follow.</p>
           <div class="cta-row">
             <a class="btn primary" href="/app">Get started free
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -648,6 +671,8 @@
         <a href="/healthz">Status</a>
         <a href="#pricing">Pricing</a>
         <a href="/app">Account</a>
+        <a href="/terms">Terms</a>
+        <a href="/privacy">Privacy</a>
       </div>
     </div>
   </footer>
