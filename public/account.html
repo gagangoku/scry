@@ -337,7 +337,7 @@
       $('t-active').textContent = fmtNum(sum('activeSessions7d'));
       $('t-lines').textContent = fmtNum(sum('lines'));
 
-      // One bar per UTC day, oldest first; days without data are zero.
+      // One bar for each UTC day, oldest first. Days without data are zero.
       const days = [];
       const end = new Date(a.today + 'T00:00:00Z');
       for (let i = a.days - 1; i >= 0; i--) days.push(new Date(end.getTime() - i * 86400000).toISOString().slice(0, 10));
@@ -369,7 +369,7 @@
       }
     }
 
-    // A nice round axis maximum (1, 2, 5 × 10^n bytes in KB/MB/GB steps).
+    // A round axis maximum (1, 2, 5 × 10^n bytes in KB, MB or GB steps).
     function niceMax(v) {
       if (v <= 0) return 1024;
       const p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -397,7 +397,7 @@
         const show = () => {
           tip.replaceChildren(el('b', {}, `${label(day)} · ${d.bytes ? fmtBytes(d.bytes) : 'nothing synced'}`),
             ...d.projects.sort((x, y) => y.bytes - x.bytes).map((p) => el('div', {}, `${p.project}: ${fmtBytes(p.bytes)}, ${fmtNum(p.lines)} lines`)));
-          // Beside the bar (left of it on the right half), inside the plot.
+          // Next to the bar (on its left in the right half), in the plot.
           const r = slot.getBoundingClientRect();
           const box = plot.getBoundingClientRect();
           tip.hidden = false;

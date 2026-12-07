@@ -1,15 +1,16 @@
 const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProcess } = require('electron');
 const path = require('path');
 const os = require('os');
-const { createIngestServer } = require('./lib/core');
-const { loadBuildInfo } = require('./lib/build-info');
+const { createLocalServer } = require('./lib/core');
+const { loadBuildInfo, reportedVersion } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
 const { Cloud } = require('./lib/cloud');
 const { teeConsoleToFile } = require('./lib/log-file');
 
-// ~/Library/Logs/Scry/scry.log on macOS: everything the app logs, including
-// sync, sign-in and update errors. About Scry shows the path.
+// The log file. On macOS it is ~/Library/Logs/Scry/scry.log. It has all the
+// messages of the app, including sync, sign-in and update errors. The About
+// Scry window shows its path.
 const LOG_FILE = teeConsoleToFile(path.join(app.getPath('logs'), 'scry.log'));
 
 const BUILD_INFO = {
@@ -20,31 +21,31 @@ const BUILD_INFO = {
   logFile: LOG_FILE,
 };
 
-// All configuration lives here.
+// The settings of the app.
 const CONFIG = {
   PORT: 9999,
   HOST: '127.0.0.1',
   DATA_DIR: path.join(os.homedir(), '.jsonl-sessions'),
   SEARCH_DIRS: [path.join(os.homedir(), '.jsonl-sessions')],
-  // Read-only projects over local Claude Code transcripts: listed, opened and
-  // searched like ingested projects, but nothing is ingested into them.
+  // Read-only projects that show the Claude Code transcripts on this
+  // computer. You can open and search them like synced projects.
   LOCAL_PROJECTS: {
     'claude-code-local': path.join(os.homedir(), '.claude', 'projects'),
   },
   MAX_RESULTS: 200,
-  // Served as a tar.gz at GET /plugin.
-  PLUGIN_DIR: path.join(__dirname, 'claude-chat-logger'),
-  // The scry server this app syncs from, and the Google OAuth client
-  // ("Desktop app" type) used to sign in and back up to Drive. CI stamps the
-  // client into build-info.json from repository secrets; env overrides for dev.
+  // The scry server that the app syncs from, and the Google OAuth client
+  // ("Desktop app" type) for sign-in and Drive backup. The build workflow
+  // writes the client into build-info.json from repository secrets.
+  // Environment variables override these values during development.
   SERVER_URL: process.env.SCRY_SERVER_URL || BUILD_INFO.serverUrl || 'https://usescry.com',
   GOOGLE_CLIENT_ID: process.env.SCRY_GOOGLE_DESKTOP_CLIENT_ID || BUILD_INFO.googleClientId || '',
   GOOGLE_CLIENT_SECRET: process.env.SCRY_GOOGLE_DESKTOP_CLIENT_SECRET || BUILD_INFO.googleClientSecret || '',
 };
 
-// Device and Google tokens are encrypted with the macOS Keychain-backed
-// safeStorage; where it is unavailable (unsigned dev builds on Linux) they
-// are stored as-is, marked so.
+// Device and Google tokens are encrypted with safeStorage (the macOS
+// Keychain). When safeStorage is not available (for example, unsigned
+// development builds on Linux), the tokens are stored as plain text with the
+// prefix "plain:".
 const secrets = {
   encrypt: (s) => {
     if (!s) return s;
@@ -63,16 +64,16 @@ const secrets = {
 let cloud = null;
 let index = null;
 
-// The window is a browser on the app's own local server (lib/core.js), so
-// http://127.0.0.1:9999/app works in any browser while the app runs. It
-// listens on localhost only, without basic auth. The hosted scry server
-// (server/, Go) is separate: the app syncs from it.
+// The window shows the local server of the app (lib/core.js). Thus
+// http://127.0.0.1:9999/app also works in a browser while the app runs. The
+// local server listens on 127.0.0.1 only and has no sign-in. The scry server
+// (server/) is a different server: the app syncs from it.
 const UI_URL = `http://${CONFIG.HOST}:${CONFIG.PORT}/app`;
 
 function createWindow() {
   const win = new BrowserWindow({ width: 1200, height: 800 });
-  // Links that open a new window (Open in Claude, links in messages) go to the
-  // default browser, where the user is signed in to claude.ai.
+  // Links that open a new window (Open in Claude, links in messages) open in
+  // the default browser, where the user is signed in to claude.ai.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -88,17 +89,22 @@ app.whenReady().then(async () => {
     version: `build ${BUILD_INFO.build} · ${short} · ${BUILD_INFO.arch}`,
     credits: BUILD_INFO.builtAt ? `Built ${BUILD_INFO.builtAt}` : 'Development build',
   });
-  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}`);
+  console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}, reporting version ${reportedVersion(BUILD_INFO)}`);
   if (!CONFIG.GOOGLE_CLIENT_ID) console.error('scry: this build has no Google client ID: sign-in, sync and backups are off');
   const appDir = app.getPath('userData');
   console.log(`scry: sessions in ${CONFIG.DATA_DIR}, app state (sync.json, account.json) in ${appDir}`);
   process.on('unhandledRejection', (err) => console.error('scry: unhandled rejection:', err));
-  // The search index covers synced sessions and Claude Code's own transcripts.
-  // It runs in its own process: loading, building and saving it takes seconds
-  // to minutes on a large ~/.claude/projects, and on this process that froze
-  // the local server and left the window blank.
+  // The search index includes synced sessions and Claude Code's own
+  // transcripts. It runs in a separate process. With a large
+  // ~/.claude/projects, it can take minutes to load, build and save the index.
+  // In this process, that stopped the local server and the window was blank.
   index = new IndexClient({
     file: path.join(appDir, 'search-index.json'),
+    // The smart search index (embeddings and activity times) and its model.
+    // The model is not in the app. It is downloaded when the user sets up
+    // smart search.
+    semanticFile: path.join(appDir, 'smart-index.json'),
+    modelDir: path.join(appDir, 'models', 'bge-small-en-v1.5'),
     dirs: [CONFIG.DATA_DIR, ...Object.values(CONFIG.LOCAL_PROJECTS)],
     fork: (script) => {
       const child = utilityProcess.fork(script, [], { serviceName: 'Scry Search Index' });
@@ -118,9 +124,11 @@ app.whenReady().then(async () => {
     secrets,
     index,
     deviceName: os.hostname().replace(/\.local$/, ''),
-    appVersion: BUILD_INFO.version,
-    // The UI's Appearance setting drives the native window (title bar,
-    // scrollbars, dialogs) too.
+    // "dev" when run from a checkout. The minimum version of the server does
+    // not apply to it.
+    appVersion: reportedVersion(BUILD_INFO),
+    // The Appearance setting also sets the theme of the native window (title
+    // bar, scroll bars, dialogs).
     onTheme: (theme) => { nativeTheme.themeSource = theme; },
     arch: process.arch,
     openUrl: (url) => shell.openExternal(url),
@@ -131,15 +139,14 @@ app.whenReady().then(async () => {
       openUrl: (url) => shell.openExternal(url),
     }),
     log: (msg) => console.log(`scry: ${msg}`),
-    // Keep syncing after login, in the background.
+    // Start at login and sync in the background.
     onSignIn: () => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true }); },
   });
   try {
-    await createIngestServer({
+    await createLocalServer({
       dataDir: CONFIG.DATA_DIR,
       port: CONFIG.PORT,
       host: CONFIG.HOST,
-      pluginDir: CONFIG.PLUGIN_DIR,
       uiFile: path.join(__dirname, 'public', 'app.html'),
       publicDir: path.join(__dirname, 'public'),
       searchDirs: CONFIG.SEARCH_DIRS,
@@ -162,10 +169,11 @@ app.whenReady().then(async () => {
 
   createWindow();
 
-  // Sync in the background from launch, and index what is already on disk.
+  // Start sync in the background, and index the files that are on disk.
   cloud.start();
   index.update();
-  // Claude Code keeps writing ~/.claude/projects: keep the index current.
+  // Claude Code adds to ~/.claude/projects all the time. Update the index
+  // every minute.
   setInterval(() => index.update(), 60 * 1000);
 
   app.on('activate', () => {
@@ -173,14 +181,14 @@ app.whenReady().then(async () => {
   });
 });
 
-// On macOS the app keeps running (and syncing) with every window closed;
-// clicking the Dock icon reopens the window.
+// On macOS the app continues to run (and sync) when all windows are closed.
+// Click the Dock icon to open the window again.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
 app.on('before-quit', () => {
   if (cloud) cloud.stop();
-  // Each indexing run saves the index when it ends; stop the process.
+  // Each indexing run saves the index when it ends. Stop the process.
   if (index) index.stop();
 });

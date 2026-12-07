@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// Per-project analytics for the web account page: sessions, lines and
-// bytes per project, last activity, and daily volume. Only session ids and
-// counts are kept, never session content. Ingest adds to in-memory totals;
-// Flush writes them with the usage counters (every 2 seconds).
+// Analytics for each project, for the web account page: sessions, lines and
+// bytes, last activity, and data for each day. The server keeps only session
+// ids and counts, never the content of sessions. Ingest adds to totals in
+// memory. Flush writes them with the usage counters (every 2 seconds).
 
 type sessKey struct{ user, project, session string }
 type dayKey struct{ user, project, day string }
@@ -23,7 +23,7 @@ type sessDelta struct {
 
 type dayDelta struct{ lines, bytes int64 }
 
-// recordIngestLocked notes one ingest request: per session, lines and bytes.
+// recordIngestLocked records one ingest request: lines and bytes for each session.
 func (s *Store) recordIngestLocked(uid, project string, perSession map[string]*dayDelta, now time.Time) {
 	day := now.UTC().Format("2006-01-02")
 	for session, d := range perSession {
@@ -47,7 +47,7 @@ func (s *Store) recordIngestLocked(uid, project string, perSession map[string]*d
 	}
 }
 
-// flushAnalytics writes pending analytics in tx (called from Flush).
+// flushAnalytics writes the analytics in memory in tx (Flush calls it).
 func (s *Store) flushAnalytics(tx *sql.Tx) error {
 	for k, d := range s.pendingSessions {
 		if _, err := tx.Exec(`INSERT INTO project_sessions (user_id, project, session, first_seen, last_seen, lines, bytes)
@@ -68,8 +68,8 @@ func (s *Store) flushAnalytics(tx *sql.Tx) error {
 	return nil
 }
 
-// deleteProjectAnalyticsLocked forgets a deleted project's analytics, written
-// and pending. Call with mu held.
+// deleteProjectAnalyticsLocked deletes the analytics of a deleted project,
+// in the database and in memory. Hold mu when you call it.
 func (s *Store) deleteProjectAnalyticsLocked(uid, project string) error {
 	for k := range s.pendingSessions {
 		if k.user == uid && k.project == project {
@@ -108,8 +108,8 @@ type dailyStats struct {
 	Bytes   int64  `json:"bytes"`
 }
 
-// GET /analytics[?days=30]: the signed-in user's projects with their totals,
-// and daily volume per project for the last `days` days (UTC).
+// GET /analytics[?days=30]: the projects of the signed-in user with their
+// totals, and the data for each project and day for the last `days` days (UTC).
 func (s *Server) handleAnalytics(w http.ResponseWriter, r *http.Request, u *User) {
 	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
 	if days < 1 || days > 365 {

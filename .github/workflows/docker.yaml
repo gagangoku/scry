@@ -22,7 +22,11 @@ jobs:
         with:
           node-version: 22
 
-      # The desktop app's tests, including the end-to-end sync test against the Go server.
+      # The smart search tests use the model. --ignore-scripts does not
+      # download Electron, because the tests do not need it.
+      - run: npm ci --ignore-scripts && npm run fetch-model
+
+      # The tests of the Mac app, also the end-to-end sync test with the Go server.
       - run: npm test
 
       - uses: docker/setup-buildx-action@v3

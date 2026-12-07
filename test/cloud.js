@@ -15,7 +15,7 @@ const { spawn, execFileSync } = require('child_process');
 const { Cloud } = require('../lib/cloud');
 const { GoogleOAuth } = require('../lib/google-oauth');
 const { SearchIndex } = require('../lib/index');
-const { createIngestServer } = require('../lib/core');
+const { createLocalServer } = require('../lib/core');
 const e2e = require('../lib/e2e');
 
 const ROOT = path.join(__dirname, '..');
@@ -244,7 +244,7 @@ async function until(fn, what, ms = 10000) {
 
   // Search runs locally, through the index
   await index.update();
-  const ui = await createIngestServer({ dataDir, port: 0, uiFile: path.join(ROOT, 'public', 'app.html'), index, cloud });
+  const ui = await createLocalServer({ dataDir, port: 0, uiFile: path.join(ROOT, 'public', 'app.html'), index, cloud });
   const uiUrl = `http://127.0.0.1:${ui.address().port}`;
   let hits = await (await fetch(`${uiUrl}/search?q=PELICAN`)).json();
   assert.deepStrictEqual(hits.map((h) => [h.project, h.session, h.line]), [['work', 'sess-1', 3]]);
@@ -456,6 +456,20 @@ async function until(fn, what, ms = 10000) {
   assert.strictEqual(old.updater.status.required, true);
   assert.match(old.updater.status.downloadUrl, /Scry-mac-x64\.dmg$/);
   await assert.rejects(old.action('signin'), /this version of Scry \(0\.4\.9\) is no longer supported: update to 1\.1\.0 or later/);
+  // A development checkout reports "dev": the minimum does not apply to it,
+  // and no update is offered; SCRY_APP_VERSION overrides.
+  const { reportedVersion } = require('../lib/build-info');
+  assert.strictEqual(reportedVersion({ version: '1.1.0', build: 'dev' }, {}), 'dev');
+  assert.strictEqual(reportedVersion({ version: '1.1.7', build: '42' }, {}), '1.1.7');
+  assert.strictEqual(reportedVersion({ version: '1.1.0', build: 'dev' }, { SCRY_APP_VERSION: '0.4.9' }), '0.4.9');
+  const dev = new Cloud({
+    serverUrl, dataDir, appDir: path.join(tmp, 'mac', 'app4'), oauth, secrets, deviceName: 'Dev Mac',
+    openUrl: async () => {}, appVersion: 'dev', arch: 'arm64',
+  });
+  await dev.updater.check();
+  assert.deepStrictEqual([dev.updater.status.required, dev.updater.status.available], [false, false]);
+  const devRes = await fetch(`${serverUrl}/me`, { headers: { 'x-scry-app-version': 'dev' } });
+  assert.notStrictEqual(devRes.status, 426, 'the server does not refuse a dev build');
   // A 426 during sync stops the loop and marks the update required
   const { SyncClient } = require('../lib/sync');
   let policy = null;

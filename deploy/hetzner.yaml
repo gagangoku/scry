@@ -1,5 +1,5 @@
 # scry on the Hetzner k8s cluster, at https://usescry.com (Traefik ingress).
-# Ingested sessions live on the scry-data PersistentVolumeClaim at /data.
+# The data is on the scry-data PersistentVolumeClaim at /data.
 #
 # The manifests:
 #   deploy/hetzner.yaml         the volume, the server (Deployment) and its Service
@@ -7,13 +7,13 @@
 #   deploy/cluster-issuer.yaml  Let's Encrypt for cert-manager (set your email)
 #   deploy/backup-gcs.yaml      the database backup to GCS, every 6 hours
 #
-# Build and push (CI does this on every push to master, see
+# Build and push (CI does this for each push to master, see
 # .github/workflows/docker.yaml):
 #   docker build --platform linux/amd64 -t teltrix/scry:latest .
 #   docker push teltrix/scry:latest
 #
-# Create the app secret once (never commit real values). Every key in it
-# reaches the container; SCRY_GOOGLE_CLIENT_ID is required.
+# Create the app secret one time (never commit real values). The container
+# gets all keys in it. SCRY_GOOGLE_CLIENT_ID is necessary.
 #   kubectl create secret generic scry-env \
 #     --from-literal=SCRY_GOOGLE_CLIENT_ID=....apps.googleusercontent.com \
 #     --from-literal=SCRY_GOOGLE_DESKTOP_CLIENT_ID=....apps.googleusercontent.com \
@@ -22,19 +22,18 @@
 #     --from-literal=STRIPE_WEBHOOK_SECRET=whsec_... \
 #     --from-literal=STRIPE_PRICE_GB=price_... \
 #     --from-literal=LAUNCHDARKLY_SDK_KEY=sdk-...
-# The minimum Mac app version is the LaunchDarkly flag scry-mac-min-version;
-# the latest comes from the Build macOS app workflow (latest.json).
-# (to change it: kubectl delete secret scry-env, create it again, then
-#  kubectl rollout restart deployment/scry)
+# To change the secret: kubectl delete secret scry-env, create it again,
+# then kubectl rollout restart deployment/scry.
+# The minimum Mac app version is the LaunchDarkly flag scry-mac-min-version.
+# The latest version comes from the Build macOS app workflow (latest.json).
 #
-# The volume holds scry.db (SQLite: users, projects, subscriptions, sign-in
-# sessions) and what users' Macs have not synced yet (at most 50 MB per
-# user, deleted once synced), so it stays small. A state.json from earlier
-# versions is imported into scry.db on first start.
+# The volume has scry.db (SQLite: users, projects, subscriptions, sign-in
+# sessions) and the spool: the lines that the Macs of the users did not sync
+# (at most 50 MB for each user, deleted after sync). Thus it stays small.
 #
 # Database backups to Google Cloud Storage (the scry-db-backup CronJob in
-# deploy/backup-gcs.yaml, every 6 hours): create a bucket and a service account that can
-# write to it, then the secret:
+# deploy/backup-gcs.yaml, every 6 hours): make a bucket and a service
+# account that can write to it, then the secret:
 #   gcloud storage buckets create gs://<bucket> --location=<region>
 #   gcloud iam service-accounts create scry-backup
 #   gcloud storage buckets add-iam-policy-binding gs://<bucket> \
@@ -49,25 +48,9 @@
 #   echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}' > lc.json
 #   gcloud storage buckets update gs://<bucket> --lifecycle-file=lc.json
 # Restore: kubectl scale deployment/scry --replicas=0, copy the gunzipped
-# file to /data/scry.db on the volume (and delete scry.db-wal/-shm), scale
-# back to 1. Run a backup by hand:
+# file to /data/scry.db on the volume (and delete scry.db-wal/-shm), then
+# scale back to 1. To run a backup by hand:
 #   kubectl create job --from=cronjob/scry-db-backup scry-db-backup-manual
-# Data from the old Node server (/data/<project>/*.jsonl) is not read by the
-# Go server; copy it to a Mac's ~/.jsonl-sessions/ to keep it.
-#
-# Switching from the old Node server (basic auth, SCRY_USER/SCRY_PASS) to
-# this one (Google sign-in), in this order, so the site never goes down or
-# open: Keel puts each new image on whatever Deployment is live, and this
-# server exits without SCRY_GOOGLE_CLIENT_ID.
-#   1. Recreate scry-env with the keys above AND the old SCRY_USER and
-#      SCRY_PASS (the Node server keeps using them until it is replaced;
-#      this server ignores them).
-#   2. kubectl apply the manifests below (the old image keeps running, now
-#      reading scry-env whole), and check the pod is still healthy.
-#   3. Merge to master: CI pushes the new image and Keel rolls it out.
-#      Check: curl https://usescry.com/mac/version answers JSON (the old
-#      server answered 404), and /app shows "Sign in with Google".
-#   4. Recreate scry-env without SCRY_USER/SCRY_PASS.
 #
 # Deploy / update (cert-manager and Traefik installed on the cluster, and
 # DNS A records for usescry.com and www.usescry.com pointing at it):
@@ -75,13 +58,13 @@
 #   kubectl apply -f deploy/hetzner.yaml
 #   kubectl apply -f deploy/scry-ingress.yaml
 #   kubectl apply -f deploy/backup-gcs.yaml
-#   (Keel rolls out each new :latest pushed by CI)
+#   (Keel deploys each new :latest that CI pushes)
 #
-# Senders (claude-chat-logger) then use:
+# The plugin (claude-chat-logger) then uses:
 #   SCRY_INGEST_URL=https://usescry.com/ingest
-#   SCRY_PROJECT=<a project created in the Scry Mac app (New project)>
-#   SCRY_INGEST_TOKEN=<that project's token, shown when it is created>
-# and cloud setup scripts download the plugin from https://usescry.com/plugin.
+#   SCRY_PROJECT=<a project made in the Scry Mac app (New project)>
+#   SCRY_INGEST_TOKEN=<the token of that project, shown when it is made>
+# Cloud setup scripts download the plugin from https://usescry.com/plugin.
 ---
 kind: PersistentVolumeClaim
 apiVersion: v1
@@ -90,9 +73,9 @@ metadata:
   labels:
     app: scry
 spec:
-  # Hetzner Cloud CSI volume. Without this the claim falls back to the
-  # cluster's default StorageClass (often node-local), and no volume shows up
-  # in the Hetzner console. storageClassName can't be changed on an existing claim
+  # Hetzner Cloud CSI volume. Without this, the claim uses the default
+  # StorageClass of the cluster (often on the node), and the Hetzner console
+  # shows no volume. You cannot change storageClassName on an existing claim.
   storageClassName: hcloud-volumes
   accessModes: ["ReadWriteOnce"]
   resources:
@@ -106,15 +89,15 @@ metadata:
   labels:
     app: scry
   annotations:
-    # Keel redeploys when the digest behind :latest changes (CI pushes on master).
+    # Keel deploys again when the digest of :latest changes (CI pushes on master).
     keel.sh/policy: force
     keel.sh/match-tag: "true"
     keel.sh/trigger: poll
     keel.sh/pollSchedule: "@every 30s"
 spec:
   replicas: 1
-  # The volume is ReadWriteOnce and session files are appended from one
-  # process: never run two pods at once.
+  # The volume is ReadWriteOnce, and only one process can write the spool and
+  # SQLite. Never run two pods at the same time.
   strategy:
     type: Recreate
   selector:

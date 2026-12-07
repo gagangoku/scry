@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0f1115" />
   <script>
-    // Appearance (system, light, dark) before the first paint, so there is no flash.
+    // Set the appearance (system, light, dark) before the first paint, so the page does not flash.
     try {
       const t = localStorage.getItem('scry.theme');
       if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
@@ -254,6 +254,42 @@
     .hit .loc { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .hit .snippet { font-size: 12.5px; white-space: pre-wrap; word-break: break-all; margin-top: 4px; }
     mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+    /* Smart search: Smart | Exact in the search box, and session results */
+    .mode { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .mode button { border: 0; background: transparent; color: var(--faint); font-size: 11.5px; padding: 3px 8px; cursor: pointer; }
+    .mode button.on { background: var(--accent); color: #fff; }
+    .smart-hit .title { font-weight: 600; font-size: 14px; margin: 4px 0 2px; overflow-wrap: anywhere; }
+    .smart-hit .when { font-size: 12px; color: var(--muted); }
+    .smart-hit .snippet { word-break: normal; overflow-wrap: anywhere; font-family: inherit; color: var(--muted); }
+    .smart-hit .snippet .who { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
+    .smart-hit .fit { margin-left: auto; width: 46px; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; flex: none; }
+    .smart-hit .fit > i { display: block; height: 100%; background: var(--accent); }
+    .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+    .understood .chip { font-weight: 500; }
+    .results-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
+    .results-note .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+    /* Smart search set-up: header chip and dialog */
+    .smart-chip {
+      display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; flex: none;
+      border: 1px solid var(--border); background: var(--panel-2); cursor: pointer; color: var(--muted); font-size: 12px; white-space: nowrap;
+    }
+    .smart-chip:hover { background: var(--hover); color: var(--text); }
+    .smart-chip.off { border-color: var(--accent); color: var(--accent); }
+    .smart-chip.error { border-color: #ff6b6b; color: #ff6b6b; }
+    .smart-chip .meter { width: 44px; height: 5px; }
+    .smart-chip .spark { width: 13px; height: 13px; flex: none; }
+    .steps { display: flex; flex-direction: column; gap: 10px; margin: 2px 0; }
+    .step { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
+    .step .mark { width: 18px; height: 18px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+      border: 1.5px solid var(--border); color: var(--faint); font-size: 11px; margin-top: 1px; }
+    .step.active .mark { border-color: var(--accent); color: var(--accent); }
+    .step.active .mark::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+    .step.done .mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .step.failed .mark { border-color: #ff6b6b; color: #ff6b6b; }
+    .step .body { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .step .body b { font-weight: 600; color: var(--text); }
+    .step .sub { color: var(--muted); font-size: 12px; }
+    .smart-example { font-style: italic; color: var(--text); }
 
     /* Project dialog */
     dialog {
@@ -411,7 +447,7 @@
 </head>
 <body>
   <header>
-    <a class="brand" href="/" title="Scry home"><div class="orb"></div>Scry</a>
+    <a class="brand" href="/app" id="home" title="Scry home"><div class="orb"></div>Scry</a>
     <div class="select-wrap">
       <select id="project" title="Project"></select>
     </div>
@@ -429,10 +465,15 @@
     </button>
     <label class="search">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="q" placeholder="Search transcripts…" autocomplete="off" />
+      <input id="q" placeholder="Describe a session: “the login bug, last week, late at night”" autocomplete="off" />
+      <span class="mode" role="group" aria-label="Search mode">
+        <button type="button" id="mode-smart" title="Smart: describe what you worked on and when, in your own words. Matches meaning and synonyms, and times like “last week” or “late at night”.">Smart</button>
+        <button type="button" id="mode-exact" title="Exact: lines that contain the text, as typed (case-insensitive).">Exact</button>
+      </span>
       <kbd class="hide-sm">/</kbd>
     </label>
     <div class="spacer"></div>
+    <button class="smart-chip" id="smart-chip" type="button" hidden></button>
     <button class="usage" id="account" hidden></button>
     <button class="refresh-status" id="refresh" type="button" title="Refreshes every 5 seconds. Click to refresh now." aria-label="Refresh">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
@@ -452,6 +493,8 @@
             <button type="button" data-theme-choice="dark">Dark</button>
           </div>
         </div>
+        <button class="menu-item" type="button" role="menuitem" id="menu-smart">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Smart search</button>
         <button class="menu-item" type="button" role="menuitem" id="menu-about">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>About Scry</button>
       </div>
@@ -474,9 +517,9 @@
   <dialog id="dlg"></dialog>
 
   <script>
-    // The UI always talks HTTP to the Mac app's own local server (main.js
-    // loads this page from it; lib/core.js serves it).
-    // `project` null means every project; '' means legacy files with no project.
+    // This page sends HTTP requests to the local server of the Mac app
+    // (lib/core.js). main.js loads the page from that server.
+    // `project` null means all projects. '' means old files with no project.
     const getJson = async (p) => {
       const res = await fetch(p);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -490,13 +533,12 @@
       if (!res.ok) return { error: data.error || `HTTP ${res.status}` };
       return data;
     };
-    // createProject / rotateToken answer { name, token, createdAt } or { error }.
-    // In the desktop app, projects and tokens live on the scry server
-    // (https://usescry.com): Claude sessions in the cloud cannot reach this
-    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
-    // Elsewhere (a self-hosted node server) they are local ingest projects.
-    async function viaCloud(cloudPath, localPath, body) {
-      if (!cloud) return postJson(localPath, body);
+    // createProject and rotateToken return { name, token, createdAt } or
+    // { error }. Projects and tokens are on the scry server, because Claude
+    // sessions in the cloud cannot get to 127.0.0.1 on this computer. If the
+    // user is signed out, the app asks the user to sign in first.
+    async function viaCloud(cloudPath, body) {
+      if (!cloud) return { error: 'Scry is still starting. Try again.' };
       if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
       if (!cloud.signedIn) await signIn();
       if (cloudOn()) return postJson(cloudPath, body);
@@ -504,13 +546,18 @@
     }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
-      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
-      deleteProject: (name) => viaCloud('cloud/delete-project', 'projects/delete', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', { name }),
+      deleteProject: (name) => viaCloud('cloud/delete-project', { name }),
       archive: (project, id, archived) => postJson('sessions/archive', { project, id, archived }),
       sessions: (project, archived = false) => getJson('sessions?' + projParam(project) + (archived ? '&archived=1' : '')),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
+      smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
+      smartStatus: () => getJson('smart/status'),
+      // Both return the status, or throw an error.
+      smartSetup: () => postJson('smart/setup', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
+      smartCancel: () => postJson('smart/cancel', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
     };
 
     const $ = (id) => document.getElementById(id);
@@ -638,7 +685,8 @@
     let projectsInfo = [];
     async function loadProjects(select) {
       try { projectsInfo = await scry.projects(); } catch (_) { /* keep previous */ }
-      // Server projects: listed (with their tokens) even before any session synced.
+      // Add the projects on the server, with their token details. A project
+      // shows before any of its sessions sync.
       if (cloudOn()) {
         try {
           const remote = await postJson('cloud/projects', {});
@@ -670,8 +718,9 @@
       $('delete-project').hidden = !p || Boolean(info && info.local);
     }
 
-    // A dialog asking to confirm `action`; resolves true when confirmed.
-    // With `typeToConfirm`, the button only works once that text is typed.
+    // A dialog that asks the user to confirm `action`. Resolves true when the
+    // user confirms. With `typeToConfirm`, the button works only after the
+    // user types that text.
     function confirmDialog({ title, body, action, danger = false, typeToConfirm = null, run }) {
       const err = el('div', { className: 'error' });
       const input = typeToConfirm ? el('input', { autocomplete: 'off', spellcheck: false, placeholder: typeToConfirm }) : null;
@@ -745,7 +794,7 @@
           const r = await scry.archive(s.project, s.id, archive);
           if (r.error) return r;
           await loadSessions();
-          // Archived: back to the list it left. Unarchived: stay on it.
+          // After archive, go back to the list. After restore, stay on the session.
           if (archive) setHash({});
           route();
           return r;
@@ -755,8 +804,8 @@
 
     // ---------- project dialog ----------
     const dlg = $('dlg');
-    const localIngestUrl = new URL('ingest', location.href).href;
-    const ingestUrlFor = () => (cloudOn() ? `${cloud.serverUrl}/ingest` : localIngestUrl);
+    // Tokens come only from the scry server, so cloud is set here.
+    const ingestUrlFor = () => `${cloud.serverUrl}/ingest`;
 
     function copyButton(text, label = 'Copy') {
       const b = el('button', {
@@ -856,10 +905,10 @@
     }
 
     // ---------- session list ----------
-    // Re-renders only when the list changed, so the 5-second refresh does
-    // not disturb hover or scroll. Throws on failure (for the status).
+    // Renders the list again only when it changed. Thus the 5-second refresh
+    // does not change hover or scroll. Throws an error on failure (for the status).
     let sessionsSig = '';
-    // The sidebar lists archived sessions instead of the others.
+    // When true, the sidebar shows only the archived sessions.
     let showArchived = false;
     function setShowArchived(on) {
       showArchived = on;
@@ -889,11 +938,11 @@
     }
 
     // ---------- git repos ----------
-    // A session's repos: [{ name: 'owner/repo', url, branch? }].
+    // The repos of a session: [{ name: 'owner/repo', url, branch? }].
     function repoSearchText(s) {
       return (s.repos || []).map((r) => r.name + ' ' + (r.branch || '')).join(' ');
     }
-    // The repo's page, at the branch on GitHub.
+    // The page of the repo on GitHub, at the branch.
     function repoHref(r) {
       if (!/^https:\/\//.test(r.url)) return null;
       if (r.branch && /^https:\/\/github\.com\//.test(r.url)) {
@@ -901,8 +950,8 @@
       }
       return r.url;
     }
-    // A chip naming the repo (and branch). As a link in the session header; as
-    // plain text in the sidebar, where the whole row is a button.
+    // A chip with the repo (and branch) name. It is a link in the session
+    // header. It is plain text in the sidebar, because all of the row is a button.
     function repoChip(r, link) {
       const label = '⎇ ' + r.name + (r.branch ? ' @ ' + r.branch : '');
       const title = r.url + (r.branch ? `\nBranch ${r.branch}` : '');
@@ -944,7 +993,7 @@
     }
 
     // ---------- cloud: account, sync, storage, backup ----------
-    // GET /cloud/status, only in the desktop app (null elsewhere).
+    // GET /cloud/status. null until the first response.
     let cloud = null;
     const cloudOn = () => Boolean(cloud && cloud.signedIn);
     function fmtBytes(n) {
@@ -973,8 +1022,8 @@
       'needs-key': 'Paused: enter your recovery code to unlock your sessions',
     }[s.state] || s.state);
 
-    // rerender: refresh an open account dialog too (after an action, not on
-    // the timer, which would reset what the user is typing).
+    // rerender: also refresh an open account dialog (after an action, but not
+    // on the timer, because that would remove what the user is typing).
     async function loadCloud(rerender = false) {
       try {
         const res = await fetch('cloud/status');
@@ -986,9 +1035,10 @@
     }
 
     // ---------- end-to-end encryption: the recovery code ----------
-    // Sessions are encrypted on the sending machine and only this app has the
-    // key. The recovery code unlocks the key on a new Mac (or after Scry's
-    // app data is gone); it is shown once, when the key or a new code is made.
+    // Sessions are encrypted on the computer that sends them, and only this
+    // app has the key. The recovery code gives the key to a new Mac (or to
+    // this Mac after the app data of Scry is deleted). The app shows the code
+    // one time, when it makes the key or a new code.
     const enc = () => (cloudOn() && cloud.encryption) || null;
     function promptEncryption() {
       const e = enc();
@@ -1127,8 +1177,8 @@
       route();
     }
 
-    // The server's update policy (cloud.update): required blocks the app,
-    // available shows a banner until dismissed for that version.
+    // The update policy of the server (cloud.update). "required" blocks the
+    // app. "available" shows a banner until the user closes it for that version.
     function renderUpdate() {
       const u = cloud && cloud.update;
       const block = $('update-required');
@@ -1220,7 +1270,7 @@
       }
     }
 
-    // The last action's error, shown when the dialog re-renders.
+    // The error of the last action. The dialog shows it when it renders again.
     let accountError = '';
     function accountDialog() {
       if (!cloudOn()) return;
@@ -1363,6 +1413,147 @@
       dlg.dataset.kind = 'account';
     }
 
+    // ---------- smart search set-up ----------
+    // The model is not in the app. The user sets up smart search one time.
+    // This downloads the model (about 34 MB) and then reads all sessions in
+    // the background. GET /smart/status: { phase: off | downloading |
+    // indexing | ready | error, error, download: { received, total },
+    // sessions, chunks, embedded }. The header chip shows the progress and
+    // opens the dialog. It is hidden when smart search is ready.
+    let smartStatus = null;
+    const smartPct = (a, b) => Math.min(100, Math.floor((100 * a) / Math.max(1, b)));
+    const mb = (n) => (n / 1e6).toFixed(1);
+    function sparkIcon() {
+      const span = el('span');
+      span.innerHTML = '<svg class="spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>';
+      return span.firstChild;
+    }
+    function smartMeter(a, b) {
+      return el('span', { className: 'meter' }, el('i', { style: `width:${smartPct(a, b)}%` }));
+    }
+    function renderSmartChip() {
+      const chip = $('smart-chip');
+      const st = smartStatus;
+      chip.hidden = !st || st.phase === 'ready';
+      if (chip.hidden) return;
+      chip.className = 'smart-chip ' + st.phase;
+      chip.innerHTML = '';
+      if (st.phase === 'off') {
+        chip.append(sparkIcon(), 'Set up smart search');
+        chip.title = 'Find sessions by describing them. Downloads a 34 MB model once.';
+      } else if (st.phase === 'downloading') {
+        chip.append(sparkIcon(), `Downloading model ${smartPct(st.download.received, st.download.total)}%`, smartMeter(st.download.received, st.download.total));
+        chip.title = `Smart search: downloading the model, ${mb(st.download.received)} of ${mb(st.download.total)} MB`;
+      } else if (st.phase === 'indexing') {
+        chip.append(sparkIcon(), `Indexing ${smartPct(st.embedded, st.chunks)}%`, smartMeter(st.embedded, st.chunks));
+        chip.title = `Smart search: read ${st.embedded.toLocaleString()} of ${st.chunks.toLocaleString()} passages from ${st.sessions.toLocaleString()} sessions`;
+      } else {
+        chip.append(sparkIcon(), 'Smart search: needs attention');
+        chip.title = st.error || 'Smart search could not be set up';
+      }
+    }
+    function setSmartStatus(st) {
+      smartStatus = st;
+      renderSmartChip();
+      if (dlg.open && dlg.dataset.kind === 'smart') renderSmartDialog();
+    }
+    async function loadSmartStatus() {
+      try { setSmartStatus(await scry.smartStatus()); } catch (_) { setSmartStatus(null); }
+    }
+
+    function step(state, title, ...body) {
+      return el('div', { className: 'step ' + state },
+        el('span', { className: 'mark' }, state === 'done' ? '✓' : state === 'failed' ? '!' : ''),
+        el('div', { className: 'body' }, el('b', {}, title), ...body));
+    }
+    function renderSmartDialog() {
+      const st = smartStatus;
+      if (!st) {
+        openDialog(el('h2', {}, 'Smart search'), el('p', {}, 'Smart search is not available right now.'),
+          el('div', { className: 'actions' }, el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Close')));
+        dlg.dataset.kind = 'smart';
+        return;
+      }
+      const close = (label = 'Close') => el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, label);
+      const setupBtn = (label) => el('button', {
+        className: 'primary', type: 'button',
+        onclick: async (e) => {
+          e.target.disabled = true;
+          try { setSmartStatus(await scry.smartSetup()); } catch (err) { e.target.disabled = false; e.target.textContent = `Could not start: ${err.message}. Try again`; }
+        },
+      }, label);
+      const intro = [
+        el('p', {}, 'Find a session by describing it in your own words, like ',
+          el('span', { className: 'smart-example' }, '“i was working on the login bug sometime last week, late at night”'),
+          '. Scry matches what sessions are about, including synonyms, not just the exact words.'),
+      ];
+      const dl = st.download;
+      const downloaded = st.phase === 'indexing' || st.phase === 'ready' || (st.phase === 'error' && dl.received >= dl.total);
+      const steps = el('div', { className: 'steps' },
+        step(
+          downloaded ? 'done' : st.phase === 'downloading' ? 'active' : st.phase === 'error' ? 'failed' : '',
+          'Download the language model',
+          el('span', { className: 'sub' }, downloaded
+            ? `bge-small-en-v1.5, ${mb(dl.total)} MB, verified.`
+            : st.phase === 'downloading'
+              ? `${mb(dl.received)} of ${mb(dl.total)} MB from Hugging Face`
+              : `${mb(dl.total)} MB, once, from Hugging Face. It runs on this Mac.`),
+          st.phase === 'downloading' ? el('span', { className: 'meter big' }, el('i', { style: `width:${smartPct(dl.received, dl.total)}%` })) : null,
+        ),
+        step(
+          st.phase === 'ready' ? 'done' : st.phase === 'indexing' ? 'active' : '',
+          'Read your sessions',
+          el('span', { className: 'sub' }, st.phase === 'ready'
+            ? `${st.sessions.toLocaleString()} sessions, ${st.chunks.toLocaleString()} passages. New sessions are read as they arrive.`
+            : st.phase === 'indexing'
+              ? `${st.embedded.toLocaleString()} of ${st.chunks.toLocaleString()} passages from ${st.sessions.toLocaleString()} sessions, newest first. Search already uses what is done.`
+              : 'In the background, newest sessions first. Nothing about your sessions leaves this Mac.'),
+          st.phase === 'indexing' ? el('span', { className: 'meter big' }, el('i', { style: `width:${smartPct(st.embedded, st.chunks)}%` })) : null,
+        ),
+      );
+      const parts = [];
+      if (st.phase === 'off') {
+        parts.push(el('h2', {}, 'Set up smart search'), ...intro, steps,
+          el('p', {}, 'Until then, smart search matches words and times only. You can set it up later from the menu.'),
+          el('div', { className: 'actions' },
+            el('button', { className: 'icon-btn', type: 'button', onclick: () => dlg.close() }, 'Not now'),
+            setupBtn(`Download ${mb(dl.total)} MB and set up`)));
+      } else if (st.phase === 'downloading') {
+        parts.push(el('h2', {}, 'Setting up smart search'), steps,
+          el('p', {}, 'You can close this: set-up carries on in the background, and the header shows its progress.'),
+          el('div', { className: 'actions' },
+            el('button', { className: 'icon-btn', type: 'button', onclick: () => scry.smartCancel().then(setSmartStatus).catch(() => {}) }, 'Cancel download'),
+            close('Hide')));
+      } else if (st.phase === 'indexing') {
+        parts.push(el('h2', {}, 'Setting up smart search'), steps,
+          el('p', {}, 'This takes a few minutes for a large history, using part of the CPU. You can keep using Scry, and close this.'),
+          el('div', { className: 'actions' }, close('Hide')));
+      } else if (st.phase === 'ready') {
+        parts.push(el('h2', {}, 'Smart search is ready'), ...intro, steps, el('div', { className: 'actions' }, close('Done')));
+      } else {
+        parts.push(el('h2', {}, 'Smart search could not be set up'), steps,
+          el('div', { className: 'notice' }, st.error || 'Something went wrong.'),
+          el('p', {}, 'Check the internet connection and try again. Smart search matches words and times meanwhile.'),
+          el('div', { className: 'actions' },
+            el('button', { className: 'icon-btn', type: 'button', onclick: () => { scry.smartCancel().then(setSmartStatus).catch(() => {}); dlg.close(); } }, 'Not now'),
+            setupBtn('Try again')));
+      }
+      openDialog(...parts);
+      dlg.dataset.kind = 'smart';
+    }
+    // Updates every second while it is open.
+    let smartPoll = null;
+    async function smartDialog() {
+      if (!smartStatus) await loadSmartStatus();
+      renderSmartDialog();
+      clearInterval(smartPoll);
+      smartPoll = setInterval(() => {
+        if (!dlg.open || dlg.dataset.kind !== 'smart') { clearInterval(smartPoll); return; }
+        loadSmartStatus();
+      }, 1000);
+    }
+    $('smart-chip').addEventListener('click', smartDialog);
+
     // ---------- routing ----------
     function setHash(params) {
       const h = new URLSearchParams(params).toString();
@@ -1374,6 +1565,7 @@
         showSession(h.get('p') || '', h.get('s'), h.get('l') ? Number(h.get('l')) : null);
       } else if (h.has('q')) {
         qInput.value = h.get('q');
+        setMode(h.get('m') === 'exact' ? 'exact' : 'smart', false);
         showSearch(h.get('q'));
       } else {
         current = null;
@@ -1473,9 +1665,9 @@
         el('div', {}, text ? el('pre', {}, text) : null, mediaNode(media)));
     };
 
-    // One rendered row (or null) per stored line. Understands the chat-logger
-    // format ({kind: prompt|response}) and raw Claude Code transcript lines
-    // ({type: user|assistant, message}); anything else shows as a raw event.
+    // One rendered row (or null) for each line. Reads the chat-logger format
+    // ({kind: prompt|response}) and Claude Code transcript lines
+    // ({type: user|assistant, message}). Other lines show as raw events.
     function renderLine({ line, data, raw }) {
       if (data === undefined) {
         return el('div', { className: 'event-row', dataset: { line } },
@@ -1520,11 +1712,12 @@
     }
 
     let loadSeq = 0;
-    // The open session, for incremental refresh (null when none is open).
+    // The open session, to add new lines on refresh (null when no session is open).
     let openView = null;
 
-    // Appends lines written since the open session was shown. Stays at the
-    // bottom if the reader was there; otherwise leaves the scroll alone.
+    // Adds the lines that were written after the open session was shown. If
+    // the user was at the bottom, it stays at the bottom. If not, the scroll
+    // position does not change.
     async function refreshOpenSession() {
       const v = openView;
       if (!v || !current || current.id !== v.id || current.project !== v.project || !document.body.contains(v.thread)) return;
@@ -1584,7 +1777,7 @@
           setTimeout(() => { copyBtn.textContent = 'Copy id'; }, 1200);
         },
       }, 'Copy id');
-      // Cloud sessions link to their claude.ai web chat.
+      // Cloud sessions link to their web chat on claude.ai.
       const webBtn = s.webUrl ? el('a', {
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
         title: 'Open this session’s chat on claude.ai',
@@ -1629,7 +1822,7 @@
       if (!s.lines.length) thread.append(el('div', { className: 'placeholder', id: 'empty-session' }, 'This session is empty.'));
       const scroller = el('div', { id: 'scroller' }, thread);
       content.append(scroller);
-      // For the 5-second refresh: what is shown, so only new lines are added.
+      // For the 5-second refresh: the shown lines, so only new lines are added.
       openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
 
       requestAnimationFrame(() => {
@@ -1661,8 +1854,120 @@
       return frag;
     }
 
+    // Smart search (natural language, the default) or exact search
+    // (substring). The app remembers the choice. Exact search is m=exact in the URL.
+    let searchMode = store.get('scry.searchMode') === 'exact' ? 'exact' : 'smart';
+    function setMode(mode, remember = true) {
+      searchMode = mode;
+      if (remember) store.set('scry.searchMode', mode);
+      $('mode-smart').classList.toggle('on', mode === 'smart');
+      $('mode-exact').classList.toggle('on', mode === 'exact');
+      qInput.placeholder = mode === 'smart'
+        ? 'Describe a session: “the login bug, last week, late at night”'
+        : 'Search transcripts for exact text…';
+    }
+
     let searchSeq = 0;
-    async function showSearch(query) {
+    function showSearch(query) {
+      return searchMode === 'smart' ? showSmartSearch(query) : showExactSearch(query);
+    }
+
+    // The words of the topic, to highlight in snippets.
+    function highlightWords(text, words) {
+      const frag = document.createDocumentFragment();
+      const ws = words.filter((w) => w.length > 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      if (!ws.length) { frag.append(text); return frag; }
+      const re = new RegExp(`\\b(${ws.join('|')})\\w*`, 'gi');
+      let pos = 0;
+      for (const m of text.matchAll(re)) {
+        frag.append(text.slice(pos, m.index), el('mark', {}, m[0]));
+        pos = m.index + m[0].length;
+      }
+      frag.append(text.slice(pos));
+      return frag;
+    }
+
+    // When a session was active (the part that agrees with the times of the query).
+    function fmtSpan(from, to) {
+      if (!from) return '';
+      const a = new Date(from);
+      const b = new Date(to || from);
+      const sameDay = a.toDateString() === b.toDateString();
+      const day = a.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', ...(a.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+      if (b - a < 60 * 1000) return `${day}, ${fmtTime(from)}`;
+      if (sameDay || b - a < 12 * 3600 * 1000) return `${day}, ${fmtTime(from)} – ${fmtTime(to)}`;
+      return `${day} – ${b.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`;
+    }
+
+    async function showSmartSearch(query) {
+      current = null;
+      document.body.classList.add('viewing');
+      renderList();
+      const seq = ++searchSeq;
+      content.innerHTML = '';
+      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      content.append(el('div', { id: 'scroller' }, wrap));
+      let r;
+      try {
+        r = await scry.smart(query, selectedProject());
+      } catch (err) {
+        if (seq !== searchSeq) return;
+        // Smart search is not available (503). Use exact search.
+        if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
+        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        return;
+      }
+      if (seq !== searchSeq) return;
+      const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
+      const n = r.results.length;
+      wrap.firstChild.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
+      const q = r.query || { topic: '', labels: [] };
+      wrap.append(el('div', { className: 'understood' },
+        'Looking for',
+        q.topic ? el('span', { className: 'chip' }, `“${q.topic}”`) : el('span', { className: 'chip none' }, 'any topic'),
+        q.labels.length ? [' · ', ...q.labels.map((l) => el('span', { className: 'chip repo' }, l))] : null,
+      ));
+      const st = r.status;
+      if (st) setSmartStatus(st);
+      if (st && q.topic && st.phase !== 'ready') {
+        const setupLink = el('button', { className: 'linkish', type: 'button', onclick: smartDialog }, st.phase === 'off' ? 'Set up smart search' : 'Details');
+        const note = {
+          off: ['Matching words (with synonyms) and times only. ', setupLink, ' to also match by meaning.'],
+          downloading: ['Smart search is being set up: matching words and times until it is ready. ', setupLink],
+          indexing: [`Reading sessions for meaning: ${smartPct(st.embedded, st.chunks)}% done. Sessions not read yet match by their words. `, setupLink],
+          error: ['Smart search could not be set up: matching words and times only. ', setupLink],
+        }[st.phase];
+        if (note) wrap.append(el('div', { className: 'results-note' }, ...note));
+      }
+      if (!n) {
+        wrap.append(el('div', { className: 'results-note' }, 'Nothing matched. Try fewer details, another way of saying it, or Exact search.'));
+        return;
+      }
+      const words = (q.topic || '').split(/\s+/);
+      const top = r.results[0].score || 1;
+      for (const h of r.results) {
+        wrap.append(el('button', {
+          className: 'hit smart-hit',
+          title: `Relevance ${h.score} (topic ${h.topicScore}, time ${h.timeScore})`,
+          onclick: () => openSession(h.project, h.session, h.line),
+        },
+          el('div', { className: 'loc' },
+            projectChip(h.project),
+            (h.repos || []).map((x) => repoChip(x, false)),
+            el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
+            el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
+          ),
+          el('div', { className: 'title' }, h.title || h.session),
+          h.snippet && h.snippet !== h.title
+            ? el('div', { className: 'snippet' },
+              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : 'Claude:'),
+              highlightWords(h.snippet, words))
+            : null,
+        ));
+      }
+    }
+
+    async function showExactSearch(query) {
       current = null;
       document.body.classList.add('viewing');
       renderList();
@@ -1698,7 +2003,7 @@
     function runSearch() {
       const query = qInput.value.trim();
       if (!query) return;
-      setHash({ q: query });
+      setHash(searchMode === 'exact' ? { q: query, m: 'exact' } : { q: query });
       route();
     }
 
@@ -1707,6 +2012,14 @@
       if (e.key === 'Enter') runSearch();
       if (e.key === 'Escape') { qInput.value = ''; qInput.blur(); }
     });
+    setMode(searchMode, false);
+    for (const mode of ['smart', 'exact']) {
+      $(`mode-${mode}`).addEventListener('click', (e) => {
+        e.preventDefault();
+        setMode(mode);
+        if (qInput.value.trim()) runSearch(); else qInput.focus();
+      });
+    }
     filterInput.addEventListener('input', renderList);
     $('new-project').addEventListener('click', newProjectDialog);
     $('token-btn').addEventListener('click', tokenDialog);
@@ -1726,9 +2039,19 @@
       }
     });
     window.addEventListener('popstate', route);
+    // The Scry orb goes to the home view (no session, no search) without a
+    // page reload. Back goes to the previous view.
+    $('home').addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      qInput.value = '';
+      setHash({});
+      route();
+      $('content').scrollTop = 0;
+    });
     // ---------- auto refresh (every 5 seconds) ----------
-    // Session list, the open session, projects and the account, while the
-    // window is visible. The header shows what is happening.
+    // Refreshes the session list, the open session, the projects and the
+    // account while the window is visible. The header shows the refresh.
     const REFRESH_MS = 5000;
     const refresh = { state: 'idle', at: null, error: null, running: false };
     function renderRefresh() {
@@ -1748,6 +2071,7 @@
         await loadSessions({ quiet: true });
         await refreshOpenSession();
         if (cloud) await loadCloud();
+        await loadSmartStatus();
         refresh.at = Date.now();
         refresh.state = 'ok';
         refresh.error = null;
@@ -1755,8 +2079,8 @@
         refresh.state = 'error';
         refresh.error = err.message;
       } finally {
-        // Stop only when the current turn completes: every spin is at least
-        // one whole turn (half a second) and ends upright, never cut off.
+        // Stop only at the end of the current turn. Each spin is at least one
+        // full turn (half a second) and ends upright.
         const svg = $('refresh').querySelector('svg');
         let done = false;
         const stop = () => {
@@ -1767,8 +2091,8 @@
           renderRefresh();
         };
         svg.addEventListener('animationiteration', stop);
-        // If animation events do not come (e.g. animations disabled), stop
-        // after the half-second minimum anyway.
+        // If no animation events come (for example, animations are off),
+        // stop after half a second.
         setTimeout(stop, Math.max(0, 500 - (Date.now() - started)) + 600);
       }
     }
@@ -1776,7 +2100,7 @@
     setInterval(() => {
       if (!document.hidden) refreshNow();
     }, REFRESH_MS);
-    // Projects change rarely: every 30 seconds.
+    // Projects do not change frequently: refresh every 30 seconds.
     setInterval(() => { if (!document.hidden) loadProjects(); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
 
@@ -1786,7 +2110,7 @@
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
       else delete document.documentElement.dataset.theme;
       for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme));
-      // The native window (title bar) follows in the desktop app.
+      // The native window (title bar) also changes.
       postJson('cloud/theme', { theme }).catch(() => {});
     }
     for (const b of document.querySelectorAll('[data-theme-choice]')) {
@@ -1806,6 +2130,7 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { setMenu(false); $('menu-btn').focus(); } });
     $('menu-analytics').addEventListener('click', () => { setMenu(false); analyticsDialog(); });
     $('menu-about').addEventListener('click', () => { setMenu(false); aboutDialog(); });
+    $('menu-smart').addEventListener('click', () => { setMenu(false); smartDialog(); });
 
     // ---------- about ----------
     let buildInfo = null;
@@ -1862,7 +2187,7 @@
     const fmtNum = (n) => Number(n || 0).toLocaleString();
     const dayLabel = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-    // One bar per UTC day (bytes), with a per-project tooltip.
+    // One bar for each UTC day (bytes), with a tooltip for each project.
     function barChart(days, byDay) {
       const plot = el('div', { className: 'plot' });
       const yaxis = el('div', { className: 'yaxis' });
@@ -1909,7 +2234,7 @@
       dlg.addEventListener('close', () => dlg.classList.remove('wide'), { once: true });
       const parts = [el('h2', {}, 'Analytics')];
 
-      // On this Mac: every session file, synced and Claude Code's own.
+      // On this Mac: all session files, synced and from Claude Code.
       let all = [];
       try { all = await scry.sessions(null); } catch (_) { /* shown as empty */ }
       const local = new Map();
@@ -1934,7 +2259,7 @@
             el('td', { className: 'num mono' }, fmtBytes(p.bytes)), el('td', {}, p.last ? fmtRel(p.last) : '–')))))),
       ));
 
-      // Synced to the account: the server's per-project and per-day counts.
+      // Synced to the account: the counts of the server for each project and day.
       if (cloudOn()) {
         const a = await cloudAction('analytics', { days: 30 });
         if (a.error) {
@@ -1977,6 +2302,16 @@
       refresh.at = Date.now();
       refresh.state = 'ok';
       renderRefresh();
+      // First launch: offer to set up smart search, one time. After that, the
+      // header chip and the menu offer it.
+      await loadSmartStatus();
+      if (smartStatus && smartStatus.phase === 'off' && !store.get('scry.smartSetupOffered')) {
+        setTimeout(() => {
+          if (dlg.open || !$('update-required').hidden) return;
+          store.set('scry.smartSetupOffered', '1');
+          smartDialog();
+        }, 1200);
+      }
     })();
   </script>
 </body>

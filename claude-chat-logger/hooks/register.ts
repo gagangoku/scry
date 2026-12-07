@@ -1,37 +1,40 @@
 import type { EngineInterface, PromptSubmitAttachment, Register } from 'claude-code'
 
-// One JSON object per line. Two kinds:
+// One JSON object on each line. There are two kinds:
 //   { kind: "prompt",   ts, session_id, project?, remote_session_id?, repos?, prompt, attachments? }
 //   { kind: "response", ts, session_id, project?, remote_session_id?, repos?, turn_id, reason, response, thinking? }
-// Prompts are logged when submitted, responses when the turn ends (any reason,
-// aborted and errored included), so a long or interrupted turn never loses the
-// prompt. attachments lists a prompt's pasted images and documents:
-// { type, mediaType?, filename?, data? }, data being the item's base64 bytes as
-// the model received them (left out when unreadable or over MAX_MEDIA_BYTES, 2 MB, and in the
-// copy sent to scry when scry refuses the line for its size or storage).
-// remote_session_id is the claude.ai/code session id (session_01...),
-// resolved best-effort in cloud sessions; it is also the scry session key.
-// repos is the git repositories the session works on,
+// A prompt is logged when the user sends it. A response is logged when the
+// turn ends, for all reasons (also when it is stopped or has an error). Thus
+// a long or stopped turn does not lose the prompt.
+// attachments is the list of pasted images and documents of a prompt:
+// { type, mediaType?, filename?, data? }. data is the base64 bytes that the
+// model got. It is not included when the engine cannot read the item or the
+// item is over MAX_MEDIA_BYTES (2 MB). The copy sent to scry also has no data
+// when scry refuses the line for its size or for storage.
+// remote_session_id is the claude.ai/code session id (session_01...). The
+// plugin tries to find it in cloud sessions. It is also the scry session key.
+// repos is the list of git repositories of the session:
 // [{ name: "owner/repo", url: "https://github.com/owner/repo", branch? }].
 const LOG = '$HOME/.claude/chat-log.jsonl'
 
-// HTTP ingestion is driven by three environment variables:
-// SCRY_INGEST_URL — the scry ingest endpoint (https://usescry.com), e.g.
-//   https://usescry.com/ingest. Unset: no HTTP ingestion, local file only.
-// SCRY_INGEST_TOKEN — the project's token from scry (New project / Token):
-//   "<secret>.<public key>". The secret is sent as Authorization: Bearer; the
-//   public key is the scry account's, and every line is encrypted to it
-//   before it leaves this machine (see <scry-crypto> below), so the scry
-//   server only ever holds ciphertext. Only the user's Scry Mac app can read it.
-// SCRY_PROJECT — the scry project these sessions belong to, sent as X-Project.
-//   Required by scry: unset, HTTP ingestion is off (local file only) with a
-//   one-time warning. Use one project per Claude account to keep their
-//   sessions apart.
+// Three environment variables control the upload to scry:
+// SCRY_INGEST_URL — the scry ingest URL, for example https://usescry.com/ingest.
+//   If it is not set, the plugin writes only the local file.
+// SCRY_INGEST_TOKEN — the token of the project, from Scry (New project or
+//   Token): "<secret>.<public key>". The secret is sent as Authorization:
+//   Bearer. The public key is the key of the scry account. The plugin
+//   encrypts each line to it before the line leaves this computer (see
+//   <scry-crypto> below). Thus the scry server has only encrypted data, and
+//   only the user's Scry Mac app can read it.
+// SCRY_PROJECT — the scry project of these sessions, sent as X-Project.
+//   scry requires it. If it is not set, the plugin writes only the local
+//   file and shows a warning one time. Use one project for each Claude
+//   account to keep their sessions separate.
 
 // The claude.ai/code session id (session_01...), when this is a cloud session.
 let remoteSessionId = ''
 type Repo = { name: string; url: string; branch?: string }
-// The git repositories this session works on; null until resolved.
+// The git repositories of this session. null until the plugin finds them.
 let repos: Repo[] | null = null
 let repoTries = 0
 
@@ -87,7 +90,7 @@ function webUrlOfRemote(url: string, name: string): string {
   return `https://${http[1]}/${name}`
 }
 
-// Fallback outside cloud sessions (or when get_session is unavailable): the
+// Used outside cloud sessions (or when get_session is not available): the
 // origin remote and current branch of the working directory, if it is a repo.
 async function reposFromGit($: EngineInterface): Promise<Repo[]> {
   const r = await $.process.run(
@@ -100,8 +103,8 @@ async function reposFromGit($: EngineInterface): Promise<Repo[]> {
   return [{ name, url: webUrlOfRemote(url ?? '', name), ...(branch && branch !== 'HEAD' ? { branch } : {}) }]
 }
 
-// Resolves once; retried on a few logs if nothing was found (the MCP server
-// may connect after session start).
+// Finds the repos one time. If it finds none, it tries again on the next few
+// logs (the MCP server can connect after the session starts).
 async function resolveRepos($: EngineInterface): Promise<void> {
   if (repos !== null && (repos.length > 0 || repoTries >= 3)) return
   repoTries++
@@ -117,14 +120,15 @@ async function resolveRepos($: EngineInterface): Promise<void> {
   repos = found
 }
 
-// Streamed thinking per main-loop turn, attached to that turn's response line.
+// The streamed thinking of each main-loop turn. It is added to the response
+// line of that turn.
 const thinkingByTurn = new Map<string, string>()
 
-// Resolves lazily: retried on each log until found. Primary is the
-// claude-code-remote MCP server's get_session; where that server is not
-// engine-connected, the fallback scans the transcript for the harness's
-// attribution reminder, anchored on "Claude-Session:" so a user-pasted
-// session URL never matches.
+// Found when it is first necessary, and tried again on each log until it is
+// found. First, it uses get_session of the claude-code-remote MCP server. If
+// that server is not connected, it searches the transcript for the
+// attribution reminder of the harness. The search starts at
+// "Claude-Session:", so a session URL that a user pastes never matches.
 async function resolveRemoteSessionId($: EngineInterface): Promise<void> {
   if (remoteSessionId !== '') return
   try {
@@ -135,7 +139,7 @@ async function resolveRemoteSessionId($: EngineInterface): Promise<void> {
       return
     }
   } catch {
-    // Server not connected here; try the transcript.
+    // The server is not connected here. Try the transcript.
   }
   try {
     const msgs = await $.session.messages({ as: 'api' })
@@ -149,7 +153,7 @@ async function resolveRemoteSessionId($: EngineInterface): Promise<void> {
       }
     }
   } catch {
-    // Not a cloud session: keep the UUID.
+    // Not a cloud session. Keep the UUID.
   }
 }
 
@@ -161,13 +165,14 @@ async function appendLine($: EngineInterface, line: string): Promise<void> {
   if (r.exitCode !== 0) throw new Error(r.stderr.slice(0, 300))
 }
 
-// <scry-crypto> End-to-end encryption, the scheme in scry's lib/e2e.js (keep
-// them in step). Each line gets a fresh P-256 key pair; ECDH with the
-// account's public key (from the token) and HKDF-SHA256 (salt epk || pub,
-// info "scry/v1/line") give an AES-256-GCM key; the aad binds the line to its
-// project and session. The envelope is {"v":1,"kid","epk","iv","ct"}, all
-// base64url, kid = the first 16 bytes of SHA-256(pub). WebCrypto does the
-// work; where the engine has none, the same steps run in a `node` subprocess.
+// <scry-crypto> End-to-end encryption, with the scheme of lib/e2e.js in scry.
+// If you change one, change the other. Each line gets a new P-256 key pair.
+// ECDH with the public key of the account (from the token) and HKDF-SHA256
+// (salt epk || pub, info "scry/v1/line") give an AES-256-GCM key. The aad
+// ties the line to its project and session. The envelope is
+// {"v":1,"kid","epk","iv","ct"}, all base64url. kid is the first 16 bytes of
+// SHA-256(pub). WebCrypto does the work. If the engine does not have
+// WebCrypto, the same steps run in a `node` subprocess.
 const te = new TextEncoder()
 function b64u(bytes: Uint8Array): string {
   let bin = ''
@@ -181,7 +186,7 @@ function unb64u(s: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
   return out
 }
-// scry's session and project names: [a-zA-Z0-9._-], no leading dot, at most 128.
+// scry session and project names: [a-zA-Z0-9._-], no dot at the start, at most 128.
 const sanitizeName = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 128)
 const lineAad = (project: string, session: string) => te.encode(`scry/v1/line\n${project}\n${session}`)
 
@@ -220,7 +225,7 @@ async function seal($: EngineInterface, pub: string, project: string, session: s
     try {
       return await webSeal(subtle, pub, project, session, line)
     } catch {
-      // No P-256 ECDH in this WebCrypto: use node.
+      // This WebCrypto has no P-256 ECDH. Use node.
     }
   }
   const r = await $.process.run(['node', '-e', NODE_SEAL], { stdin: JSON.stringify({ pub, project, session, line }), timeoutMs: 15000 })
@@ -233,8 +238,8 @@ async function ingest($: EngineInterface, url: string, project: string, line: st
   const token = (await $.env.get('SCRY_INGEST_TOKEN'))?.trim() ?? ''
   const [secret, pub] = token.split('.')
   if (!secret) throw new Error('SCRY_INGEST_TOKEN is not set')
-  // Never send plaintext: a token without the public key is from before
-  // scry was end-to-end encrypted.
+  // Never send plain text. A token without the public key is from before
+  // scry had end-to-end encryption.
   if (!pub) throw new Error('SCRY_INGEST_TOKEN has no encryption key: generate a new token in Scry for Mac')
   const sessionId = sanitizeName(rawSessionId) || 'default'
   const headers: Record<string, string> = {
@@ -245,13 +250,13 @@ async function ingest($: EngineInterface, url: string, project: string, line: st
   }
   const body = (await seal($, pub, project, sessionId, line)) + '\n'
   const res = await $.http.fetch(url, { method: 'POST', headers, body })
-  // 402: the scry account's storage plan is full; lines stay queued and go
-  // through once the user upgrades.
+  // 402: the storage plan of the scry account is full. The lines stay in the
+  // queue and are sent after the user upgrades.
   if (res.status === 402) throw new Error('HTTP 402: scry storage limit reached, add storage in the Scry app or at /app')
-  // 507: the server holds 50 MB that has not synced to the Scry Mac app yet.
+  // 507: the server has 50 MB that did not sync to the Scry Mac app.
   if (res.status === 507) throw new Error('HTTP 507: scry is waiting for your Mac to sync, open the Scry app')
   if (res.status === 413) throw new IngestTooLarge('HTTP 413: line too large for scry')
-  // 409: the account's encryption key was replaced (or not set up yet).
+  // 409: the encryption key of the account was replaced (or is not set up).
   if (res.status === 409) throw new Error('HTTP 409: this token is for an old encryption key, generate a new token in Scry for Mac')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
@@ -271,14 +276,14 @@ function withoutMedia(line: string, why: string): string | null {
   }
 }
 
-// Lines waiting to be uploaded to scry. Hooks only queue and set a timer: a
-// timer runs as a dispatch of its own, so the upload never holds the turn or
-// prompt path. Failed lines stay queued and retry on the next flush; the local
-// JSONL already has them either way.
+// The lines to upload to scry. Hooks only add lines to the queue and set a
+// timer. The timer runs separately, so the upload never stops the turn or the
+// prompt. Lines that fail stay in the queue and are sent again at the next
+// flush. The local JSONL file already has them.
 const outbox: { line: string; sessionId: string }[] = []
 const MAX_OUTBOX = 500
 let flushing = false
-// Warn once per session when the scry endpoint is unreachable, then stay quiet.
+// Warn one time in each session when scry is not available.
 let warnedIngest = false
 
 async function flushOutbox($: EngineInterface): Promise<void> {
@@ -295,9 +300,9 @@ async function flushOutbox($: EngineInterface): Promise<void> {
       outbox.length = 0
       throw new Error('SCRY_PROJECT is not set')
     }
-    // The session key may resolve between queueing and flushing (the first
-    // prompt is queued before the transcript holds the attribution reminder),
-    // so re-resolve here and prefer it for routing.
+    // The plugin can find the session key after a line goes into the queue
+    // (the first prompt goes into the queue before the transcript has the
+    // attribution reminder). Thus find it again here, and use it if found.
     await resolveRemoteSessionId($)
     while (outbox.length > 0) {
       const head = outbox[0]
@@ -327,8 +332,8 @@ async function flushOutbox($: EngineInterface): Promise<void> {
   }
 }
 
-// Appends locally and queues for scry. Local append errors toast; they never
-// fail the calling hook.
+// Writes to the local file and adds the line to the queue for scry. An error
+// in the local write shows a toast, but the hook does not fail.
 async function logLine($: EngineInterface, fields: Record<string, unknown>): Promise<void> {
   await resolveRemoteSessionId($)
   await resolveRepos($)
@@ -353,7 +358,8 @@ async function logLine($: EngineInterface, fields: Record<string, unknown>): Pro
 }
 
 async function searchLines($: EngineInterface, query: string): Promise<string[]> {
-  // -F: fixed string, -i: case-insensitive; query passed as $1, never interpolated.
+  // -F: fixed string. -i: ignore case. The query is passed as $1, never
+  // put into the command text.
   const r = await $.process.run(
     ['sh', '-c', `grep -i -F -- "$1" "${LOG}" | tail -n 10`, 'sh', query],
     { timeoutMs: 15000 },
@@ -440,7 +446,7 @@ export const register: Register = (on) => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    // Main loop only; subagent turns carry agentId.
+    // Main loop only. Subagent turns have agentId.
     if (!e.agentId) {
       const thinking = thinkingByTurn.get(e.turnId)
       thinkingByTurn.delete(e.turnId)
