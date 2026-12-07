@@ -2,22 +2,19 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go: the server stays a static binary
+	_ "modernc.org/sqlite" // pure Go, so the server is a static binary
 )
 
-// The server's users, projects and sign-in sessions live in SQLite at
-// <dataDir>/scry.db (WAL, synchronous=FULL). Session data never goes in it:
-// that is the spool on disk. The Store keeps every row in memory as well,
-// and writes through to SQLite on each change; usage counters (ingested
-// bytes, last sync) are written in a batch every 2 seconds.
+// The users, projects and sign-in sessions of the server are in SQLite at
+// <dataDir>/scry.db (WAL, synchronous=FULL). Session lines are not in the
+// database: they are in the spool on disk. The Store also keeps all rows in
+// memory, and writes each change to SQLite immediately. Usage counters
+// (ingested bytes, last sync) are written together every 2 seconds.
 
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
@@ -87,7 +84,8 @@ func openDB(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// One connection: writes are serialized by the Store's lock anyway.
+	// One connection is sufficient, because the Store lock lets only one write
+	// occur at a time.
 	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
 		db.Close()
@@ -120,9 +118,8 @@ func parseTimePtr(s sql.NullString) *time.Time {
 	return &t
 }
 
-// LoadStore opens <dataDir>/scry.db, creating it, and reads every user,
-// project and live session into memory. A state.json from before SQLite is
-// imported once and renamed to state.json.imported.
+// LoadStore opens <dataDir>/scry.db (and creates it if necessary). It reads
+// all users, projects and live sign-in sessions into memory.
 func LoadStore(dataDir string) (*Store, error) {
 	db, err := openDB(filepath.Join(dataDir, "scry.db"))
 	if err != nil {
@@ -133,10 +130,6 @@ func LoadStore(dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("creating the schema: %w", err)
 	}
 	s := &Store{db: db, dirtyUsers: map[string]bool{}, pendingSessions: map[sessKey]*sessDelta{}, pendingDays: map[dayKey]*dayDelta{}}
-	if err := s.importStateJSON(filepath.Join(dataDir, "state.json")); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err := s.loadAll(); err != nil {
 		db.Close()
 		return nil, err
@@ -260,7 +253,8 @@ func (s *Store) inTx(fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// saveUserLocked writes a user and their projects now. Call with mu held.
+// saveUserLocked writes a user and the projects of the user now. Hold mu
+// when you call it.
 func (s *Store) saveUserLocked(u *User) error {
 	err := s.inTx(func(tx *sql.Tx) error {
 		if err := upsertUser(tx, u); err != nil {
@@ -290,10 +284,10 @@ func (s *Store) deleteSessionLocked(hash string) error {
 	return err
 }
 
-// touchLocked marks a user's counters (usage, last sync) for the next Flush.
+// touchLocked marks the counters of a user (usage, last sync) for the next Flush.
 func (s *Store) touchLocked(u *User) { s.dirtyUsers[u.ID] = true }
 
-// Flush writes touched users and drops expired sessions.
+// Flush writes the marked users and deletes expired sessions.
 func (s *Store) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -343,58 +337,9 @@ func (s *Store) Close() error {
 	return err
 }
 
-// importStateJSON moves a state.json (the server's storage before SQLite)
-// into the database, once, when the database has no users yet.
-func (s *Store) importStateJSON(path string) error {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		log.Printf("scry: %s exists but the database already has users; not importing it", path)
-		return nil
-	}
-	var st State
-	if err := json.Unmarshal(b, &st); err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
-	}
-	err = s.inTx(func(tx *sql.Tx) error {
-		for _, u := range st.Users {
-			if err := upsertUser(tx, u); err != nil {
-				return err
-			}
-			if err := replaceProjects(tx, u); err != nil {
-				return err
-			}
-		}
-		for h, sess := range st.Sessions {
-			if st.Users[sess.UserID] == nil || sess.ExpiresAt.Before(time.Now()) {
-				continue
-			}
-			if _, err := tx.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at, device) VALUES (?,?,?,?)`,
-				h, sess.UserID, fmtTime(sess.ExpiresAt), sess.Device); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("importing %s: %w", path, err)
-	}
-	log.Printf("scry: imported %d users from %s into scry.db", len(st.Users), path)
-	return os.Rename(path, path+".imported")
-}
-
-// BackupDB writes a consistent copy of the database at src to dst (which
-// must not exist) while the server keeps running, and checks it. Used by the
-// backup CronJob: scry-server backup /data/scry.db /backup/scry.db
+// BackupDB writes a consistent copy of the database at src to dst, and
+// checks it. dst must not exist. The server can continue to run. The backup
+// CronJob uses it: scry-server backup /data/scry.db /backup/scry.db
 func BackupDB(src, dst string) error {
 	if _, err := os.Stat(src); err != nil {
 		return err

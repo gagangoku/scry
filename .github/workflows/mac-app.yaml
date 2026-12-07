@@ -1,20 +1,21 @@
 name: Build macOS app
 
 # Builds the Electron app as two DMGs, Apple Silicon (arm64) and Intel (x64),
-# and publishes them to the `mac-latest` GitHub release, which the landing
-# page's download buttons link to:
+# and publishes them to the `mac-latest` GitHub release. The download buttons
+# of the landing page link to them:
 # https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-arm64.dmg
 # https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg
-# Scry-mac.dmg stays on the release as a copy of the arm64 DMG for old links.
-# Runs only on demand, from the Actions tab (Run workflow).
+# Scry-mac.dmg is also on the release, as a copy of the arm64 DMG, for old
+# links. The workflow runs only when you start it from the Actions tab (Run
+# workflow).
 #
-# Versions: each build gets a new app version, the `version` input or, when
-# empty, <major>.<minor>.<run number> from package.json (always increasing).
-# It must be above the version already published. After the DMGs, the
-# workflow uploads latest.json ({version, notes, build, commit, builtAt}) to
-# the release; the scry server reads it to know the latest app, and offers
-# the update to older apps. The minimum version is not set here: it is the
-# LaunchDarkly flag scry-mac-min-version.
+# Versions: each build gets a new app version: the `version` input, or, if it
+# is empty, <major>.<minor>.<run number> from package.json (this always
+# increases). It must be above the version that is already published. After
+# the DMGs, the workflow uploads latest.json ({version, notes, build, commit,
+# builtAt}) to the release. The scry server reads it to know the latest app,
+# and shows the update to older apps. This workflow does not set the minimum
+# version: that is the LaunchDarkly flag scry-mac-min-version.
 on:
   workflow_dispatch:
     inputs:
@@ -63,7 +64,7 @@ jobs:
             VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").$RUN"
           fi
           echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must look like 1.2.0, got $VERSION"; exit 1; }
-          # Never publish a version at or below the one already out.
+          # Never publish a version that is not above the published version.
           CURRENT="$(curl -fsSL https://github.com/${{ github.repository }}/releases/download/mac-latest/latest.json 2>/dev/null | jq -r '.version // empty' || true)"
           if [ -n "$CURRENT" ] && ! node -e '
             const [a, b] = process.argv.slice(1).map((v) => v.split(".").map(Number));
@@ -75,15 +76,15 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building Scry $VERSION (published: ${CURRENT:-none})"
 
-      # Smart search's model (about 34 MB), for the tests only: the app does
-      # not ship it (package.json excludes models/); users download it from
-      # the app when they set smart search up.
+      # The smart search model (about 34 MB), only for the tests. It is not in
+      # the app (package.json excludes models/). Users download it in the app
+      # when they set up smart search.
       - run: npm run fetch-model
 
       - run: npm test
 
-      # Without the Google client the app cannot sign in, sync or create
-      # projects on the server (build 4 shipped like that): refuse to build.
+      # Without the Google client, the app cannot sign in, sync or create
+      # projects on the server. Thus do not build.
       - name: Check the Google sign-in secrets
         env:
           CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
@@ -94,7 +95,7 @@ jobs:
             exit 1
           fi
 
-      # Stamped into the app: GET /version, the header badge, About Scry.
+      # Written into the app: GET /version, the header badge, About Scry.
       - name: Write build-info.json
         run: |
           cat > build-info.json <<EOF
@@ -110,8 +111,9 @@ jobs:
           EOF
           grep -v googleClientSecret build-info.json
 
-      # Ad-hoc signed (mac.identity "-"), not notarized: no Apple Developer
-      # account is needed, and users clear Gatekeeper once on first launch.
+      # Ad-hoc signed (mac.identity "-"), not notarized. Thus no Apple Developer
+      # account is necessary. Users allow the app in Gatekeeper one time, at
+      # the first launch.
       - run: npm run dist:mac -- -c.buildVersion=${{ github.run_number }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -127,13 +129,14 @@ jobs:
           git push -f origin refs/tags/mac-latest
           gh release view mac-latest >/dev/null 2>&1 || gh release create mac-latest \
             --title "Scry for macOS" \
-            --notes "Latest build of the Scry desktop app from master. Install steps: https://github.com/gagangoku/scry#macos-app"
+            --notes "Latest build of the Scry desktop app from master. Install steps: https://github.com/gagangoku/scry#mac-app"
           cp dist/Scry-mac-arm64.dmg dist/Scry-mac.dmg
           gh release upload mac-latest dist/Scry-mac-arm64.dmg dist/Scry-mac-x64.dmg dist/Scry-mac.dmg --clobber
           gh release edit mac-latest --title "Scry for macOS ${{ steps.version.outputs.version }}"
 
-      # Last, once the DMGs are up: the server reads this to know the latest
-      # version, so it never offers a build that cannot be downloaded yet.
+      # Do this last, after the DMGs are uploaded. The server reads this file
+      # to know the latest version. Thus it never shows a build that users
+      # cannot download yet.
       - name: Publish latest.json
         env:
           GH_TOKEN: ${{ github.token }}

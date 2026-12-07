@@ -1,10 +1,10 @@
 # https://usescry.com, with a Let's Encrypt certificate from cert-manager
-# (deploy/cluster-issuer.yaml) covering usescry.com and www.usescry.com.
-# www redirects permanently to usescry.com: Google sign-in only accepts the
-# origins registered for the OAuth client (https://usescry.com), and the
-# session cookie belongs to one host, so the app must have one address.
-# The Middleware is Traefik's CRD (traefik.io/v1alpha1, Traefik v2.10+ and
-# v3; older Traefik v2 uses traefik.containo.us/v1alpha1).
+# (deploy/cluster-issuer.yaml) for usescry.com and www.usescry.com.
+# www redirects permanently to usescry.com. Google sign-in accepts only the
+# origins that are registered for the OAuth client (https://usescry.com), and
+# the session cookie is for one host. Thus the site must have one address.
+# The Middleware is the Traefik CRD (traefik.io/v1alpha1, for Traefik v2.10+
+# and v3. Older Traefik v2 uses traefik.containo.us/v1alpha1).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

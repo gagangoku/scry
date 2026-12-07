@@ -15,10 +15,10 @@ import (
 )
 
 // Stripe, without the SDK. Storage is a monthly subscription: one recurring
-// price, STRIPE_PRICE_GB ($10 per GB per month), with the quantity as the
-// number of GB. New subscriptions go through Checkout; changing the GB
-// updates the subscription in place (prorated); cancelling and cards go
-// through the Billing Portal. Webhooks keep each user's subscription current.
+// price, STRIPE_PRICE_GB ($10 for each GB each month). The quantity is the
+// number of GB. A new subscription uses Checkout. A change of GB changes the
+// subscription (prorated). The user cancels and changes cards in the Billing
+// Portal. Webhooks keep the subscription of each user current.
 type Stripe struct {
 	SecretKey     string
 	WebhookSecret string
@@ -29,7 +29,7 @@ type Stripe struct {
 
 func (s *Stripe) Enabled() bool { return s != nil && s.SecretKey != "" && s.PriceGB != "" }
 
-// call sends a form-encoded request and decodes the answer into out.
+// call sends a form-encoded request and decodes the response into out.
 func (s *Stripe) call(method, path string, form url.Values, out any) error {
 	var body *strings.Reader
 	if form != nil {
@@ -63,7 +63,8 @@ func (s *Stripe) call(method, path string, form url.Values, out any) error {
 	return nil
 }
 
-// Checkout answers the URL of a Checkout page subscribing `u` to `gb` GB a month.
+// Checkout returns the URL of a Checkout page for a subscription of `gb` GB
+// each month for `u`.
 func (s *Stripe) Checkout(u *User, gb int64, returnURL string) (string, error) {
 	form := url.Values{}
 	form.Set("mode", "subscription")
@@ -87,7 +88,7 @@ func (s *Stripe) Checkout(u *User, gb int64, returnURL string) (string, error) {
 	return out.URL, nil
 }
 
-// SetQuantity changes a subscription to `gb` GB (prorated) and answers it.
+// SetQuantity changes a subscription to `gb` GB (prorated) and returns it.
 func (s *Stripe) SetQuantity(subID string, gb int64) (*stripeSubscription, error) {
 	var cur stripeSubscription
 	if err := s.call("GET", "/v1/subscriptions/"+url.PathEscape(subID), nil, &cur); err != nil {
@@ -107,7 +108,7 @@ func (s *Stripe) SetQuantity(subID string, gb int64) (*stripeSubscription, error
 	return &out, nil
 }
 
-// Portal answers a Billing Portal URL (cancel, change card, invoices).
+// Portal returns a Billing Portal URL (cancel, change card, invoices).
 func (s *Stripe) Portal(customer, returnURL string) (string, error) {
 	form := url.Values{}
 	form.Set("customer", customer)
@@ -119,8 +120,8 @@ func (s *Stripe) Portal(customer, returnURL string) (string, error) {
 	return out.URL, nil
 }
 
-// VerifyWebhook checks Stripe-Signature (t=<unix>,v1=<hex hmac>) over the raw
-// body, within 5 minutes.
+// VerifyWebhook checks Stripe-Signature (t=<unix>,v1=<hex hmac>) of the
+// body. The signature must be less than 5 minutes old.
 func (s *Stripe) VerifyWebhook(raw []byte, header string, now time.Time) error {
 	if s.WebhookSecret == "" {
 		return fmt.Errorf("STRIPE_WEBHOOK_SECRET is not set")
@@ -184,13 +185,14 @@ type stripeSubscription struct {
 		Data []struct {
 			ID       string `json:"id"`
 			Quantity int64  `json:"quantity"`
-			// Newer API versions keep the period on the item.
+			// Newer API versions put the period on the item.
 			CurrentPeriodEnd int64 `json:"current_period_end"`
 		} `json:"data"`
 	} `json:"items"`
 }
 
-// toSubscription is what a user record keeps of a Stripe subscription.
+// toSubscription returns the part of a Stripe subscription that the user
+// record keeps.
 func (o *stripeSubscription) toSubscription(updatedAt int64) *Subscription {
 	sub := &Subscription{ID: o.ID, Status: o.Status, CancelAtPeriodEnd: o.CancelAtPeriodEnd, UpdatedAt: updatedAt}
 	end := o.CurrentPeriodEnd

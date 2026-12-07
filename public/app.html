@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0f1115" />
   <script>
-    // Appearance (system, light, dark) before the first paint, so there is no flash.
+    // Set the appearance (system, light, dark) before the first paint, so the page does not flash.
     try {
       const t = localStorage.getItem('scry.theme');
       if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
@@ -511,9 +511,9 @@
   <dialog id="dlg"></dialog>
 
   <script>
-    // The UI always talks HTTP to the Mac app's own local server (main.js
-    // loads this page from it; lib/core.js serves it).
-    // `project` null means every project; '' means legacy files with no project.
+    // This page sends HTTP requests to the local server of the Mac app
+    // (lib/core.js). main.js loads the page from that server.
+    // `project` null means all projects. '' means old files with no project.
     const getJson = async (p) => {
       const res = await fetch(p);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -527,13 +527,12 @@
       if (!res.ok) return { error: data.error || `HTTP ${res.status}` };
       return data;
     };
-    // createProject / rotateToken answer { name, token, createdAt } or { error }.
-    // In the desktop app, projects and tokens live on the scry server
-    // (https://usescry.com): Claude sessions in the cloud cannot reach this
-    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
-    // Elsewhere (a self-hosted node server) they are local ingest projects.
-    async function viaCloud(cloudPath, localPath, body) {
-      if (!cloud) return postJson(localPath, body);
+    // createProject and rotateToken return { name, token, createdAt } or
+    // { error }. Projects and tokens are on the scry server, because Claude
+    // sessions in the cloud cannot get to 127.0.0.1 on this computer. If the
+    // user is signed out, the app asks the user to sign in first.
+    async function viaCloud(cloudPath, body) {
+      if (!cloud) return { error: 'Scry is still starting. Try again.' };
       if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
       if (!cloud.signedIn) await signIn();
       if (cloudOn()) return postJson(cloudPath, body);
@@ -541,16 +540,16 @@
     }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
-      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
-      deleteProject: (name) => viaCloud('cloud/delete-project', 'projects/delete', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', { name }),
+      deleteProject: (name) => viaCloud('cloud/delete-project', { name }),
       archive: (project, id, archived) => postJson('sessions/archive', { project, id, archived }),
       sessions: (project, archived = false) => getJson('sessions?' + projParam(project) + (archived ? '&archived=1' : '')),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
       search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
       smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
       smartStatus: () => getJson('smart/status'),
-      // Both answer the status, or throw.
+      // Both return the status, or throw an error.
       smartSetup: () => postJson('smart/setup', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
       smartCancel: () => postJson('smart/cancel', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
     };
@@ -680,7 +679,8 @@
     let projectsInfo = [];
     async function loadProjects(select) {
       try { projectsInfo = await scry.projects(); } catch (_) { /* keep previous */ }
-      // Server projects: listed (with their tokens) even before any session synced.
+      // Add the projects on the server, with their token details. A project
+      // shows before any of its sessions sync.
       if (cloudOn()) {
         try {
           const remote = await postJson('cloud/projects', {});
@@ -712,8 +712,9 @@
       $('delete-project').hidden = !p || Boolean(info && info.local);
     }
 
-    // A dialog asking to confirm `action`; resolves true when confirmed.
-    // With `typeToConfirm`, the button only works once that text is typed.
+    // A dialog that asks the user to confirm `action`. Resolves true when the
+    // user confirms. With `typeToConfirm`, the button works only after the
+    // user types that text.
     function confirmDialog({ title, body, action, danger = false, typeToConfirm = null, run }) {
       const err = el('div', { className: 'error' });
       const input = typeToConfirm ? el('input', { autocomplete: 'off', spellcheck: false, placeholder: typeToConfirm }) : null;
@@ -787,7 +788,7 @@
           const r = await scry.archive(s.project, s.id, archive);
           if (r.error) return r;
           await loadSessions();
-          // Archived: back to the list it left. Unarchived: stay on it.
+          // After archive, go back to the list. After restore, stay on the session.
           if (archive) setHash({});
           route();
           return r;
@@ -797,8 +798,8 @@
 
     // ---------- project dialog ----------
     const dlg = $('dlg');
-    const localIngestUrl = new URL('ingest', location.href).href;
-    const ingestUrlFor = () => (cloudOn() ? `${cloud.serverUrl}/ingest` : localIngestUrl);
+    // Tokens come only from the scry server, so cloud is set here.
+    const ingestUrlFor = () => `${cloud.serverUrl}/ingest`;
 
     function copyButton(text, label = 'Copy') {
       const b = el('button', {
@@ -898,10 +899,10 @@
     }
 
     // ---------- session list ----------
-    // Re-renders only when the list changed, so the 5-second refresh does
-    // not disturb hover or scroll. Throws on failure (for the status).
+    // Renders the list again only when it changed. Thus the 5-second refresh
+    // does not change hover or scroll. Throws an error on failure (for the status).
     let sessionsSig = '';
-    // The sidebar lists archived sessions instead of the others.
+    // When true, the sidebar shows only the archived sessions.
     let showArchived = false;
     function setShowArchived(on) {
       showArchived = on;
@@ -931,11 +932,11 @@
     }
 
     // ---------- git repos ----------
-    // A session's repos: [{ name: 'owner/repo', url, branch? }].
+    // The repos of a session: [{ name: 'owner/repo', url, branch? }].
     function repoSearchText(s) {
       return (s.repos || []).map((r) => r.name + ' ' + (r.branch || '')).join(' ');
     }
-    // The repo's page, at the branch on GitHub.
+    // The page of the repo on GitHub, at the branch.
     function repoHref(r) {
       if (!/^https:\/\//.test(r.url)) return null;
       if (r.branch && /^https:\/\/github\.com\//.test(r.url)) {
@@ -943,8 +944,8 @@
       }
       return r.url;
     }
-    // A chip naming the repo (and branch). As a link in the session header; as
-    // plain text in the sidebar, where the whole row is a button.
+    // A chip with the repo (and branch) name. It is a link in the session
+    // header. It is plain text in the sidebar, because all of the row is a button.
     function repoChip(r, link) {
       const label = '⎇ ' + r.name + (r.branch ? ' @ ' + r.branch : '');
       const title = r.url + (r.branch ? `\nBranch ${r.branch}` : '');
@@ -986,7 +987,7 @@
     }
 
     // ---------- cloud: account, sync, storage, backup ----------
-    // GET /cloud/status, only in the desktop app (null elsewhere).
+    // GET /cloud/status. null until the first response.
     let cloud = null;
     const cloudOn = () => Boolean(cloud && cloud.signedIn);
     function fmtBytes(n) {
@@ -1015,8 +1016,8 @@
       'needs-key': 'Paused: enter your recovery code to unlock your sessions',
     }[s.state] || s.state);
 
-    // rerender: refresh an open account dialog too (after an action, not on
-    // the timer, which would reset what the user is typing).
+    // rerender: also refresh an open account dialog (after an action, but not
+    // on the timer, because that would remove what the user is typing).
     async function loadCloud(rerender = false) {
       try {
         const res = await fetch('cloud/status');
@@ -1028,9 +1029,10 @@
     }
 
     // ---------- end-to-end encryption: the recovery code ----------
-    // Sessions are encrypted on the sending machine and only this app has the
-    // key. The recovery code unlocks the key on a new Mac (or after Scry's
-    // app data is gone); it is shown once, when the key or a new code is made.
+    // Sessions are encrypted on the computer that sends them, and only this
+    // app has the key. The recovery code gives the key to a new Mac (or to
+    // this Mac after the app data of Scry is deleted). The app shows the code
+    // one time, when it makes the key or a new code.
     const enc = () => (cloudOn() && cloud.encryption) || null;
     function promptEncryption() {
       const e = enc();
@@ -1169,8 +1171,8 @@
       route();
     }
 
-    // The server's update policy (cloud.update): required blocks the app,
-    // available shows a banner until dismissed for that version.
+    // The update policy of the server (cloud.update). "required" blocks the
+    // app. "available" shows a banner until the user closes it for that version.
     function renderUpdate() {
       const u = cloud && cloud.update;
       const block = $('update-required');
@@ -1262,7 +1264,7 @@
       }
     }
 
-    // The last action's error, shown when the dialog re-renders.
+    // The error of the last action. The dialog shows it when it renders again.
     let accountError = '';
     function accountDialog() {
       if (!cloudOn()) return;
@@ -1406,12 +1408,12 @@
     }
 
     // ---------- smart search set-up ----------
-    // The model is not in the app: the user sets smart search up once, which
-    // downloads it (about 34 MB) and then reads every session in the
-    // background. GET /smart/status: { phase: off | downloading | indexing |
-    // ready | error, error, download: { received, total }, sessions, chunks,
-    // embedded }. The header chip shows progress and opens the dialog; it
-    // hides once ready.
+    // The model is not in the app. The user sets up smart search one time.
+    // This downloads the model (about 34 MB) and then reads all sessions in
+    // the background. GET /smart/status: { phase: off | downloading |
+    // indexing | ready | error, error, download: { received, total },
+    // sessions, chunks, embedded }. The header chip shows the progress and
+    // opens the dialog. It is hidden when smart search is ready.
     let smartStatus = null;
     const smartPct = (a, b) => Math.min(100, Math.floor((100 * a) / Math.max(1, b)));
     const mb = (n) => (n / 1e6).toFixed(1);
@@ -1533,7 +1535,7 @@
       openDialog(...parts);
       dlg.dataset.kind = 'smart';
     }
-    // Updates every second while open.
+    // Updates every second while it is open.
     let smartPoll = null;
     async function smartDialog() {
       if (!smartStatus) await loadSmartStatus();
@@ -1619,9 +1621,9 @@
     const toolResultBlock = (b) => detailsBlock('tool', ['↩ ', b.is_error ? 'Tool error' : 'Tool result'],
       el('pre', {}, typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c) => c.text || stringify(c)).join('\n') : stringify(b.content)));
 
-    // One rendered row (or null) per stored line. Understands the chat-logger
-    // format ({kind: prompt|response}) and raw Claude Code transcript lines
-    // ({type: user|assistant, message}); anything else shows as a raw event.
+    // One rendered row (or null) for each line. Reads the chat-logger format
+    // ({kind: prompt|response}) and Claude Code transcript lines
+    // ({type: user|assistant, message}). Other lines show as raw events.
     function renderLine({ line, data, raw }) {
       if (data === undefined) {
         return el('div', { className: 'event-row', dataset: { line } },
@@ -1665,11 +1667,12 @@
     }
 
     let loadSeq = 0;
-    // The open session, for incremental refresh (null when none is open).
+    // The open session, to add new lines on refresh (null when no session is open).
     let openView = null;
 
-    // Appends lines written since the open session was shown. Stays at the
-    // bottom if the reader was there; otherwise leaves the scroll alone.
+    // Adds the lines that were written after the open session was shown. If
+    // the user was at the bottom, it stays at the bottom. If not, the scroll
+    // position does not change.
     async function refreshOpenSession() {
       const v = openView;
       if (!v || !current || current.id !== v.id || current.project !== v.project || !document.body.contains(v.thread)) return;
@@ -1729,7 +1732,7 @@
           setTimeout(() => { copyBtn.textContent = 'Copy id'; }, 1200);
         },
       }, 'Copy id');
-      // Cloud sessions link to their claude.ai web chat.
+      // Cloud sessions link to their web chat on claude.ai.
       const webBtn = s.webUrl ? el('a', {
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
         title: 'Open this session’s chat on claude.ai',
@@ -1774,7 +1777,7 @@
       if (!s.lines.length) thread.append(el('div', { className: 'placeholder', id: 'empty-session' }, 'This session is empty.'));
       const scroller = el('div', { id: 'scroller' }, thread);
       content.append(scroller);
-      // For the 5-second refresh: what is shown, so only new lines are added.
+      // For the 5-second refresh: the shown lines, so only new lines are added.
       openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
 
       requestAnimationFrame(() => {
@@ -1806,8 +1809,8 @@
       return frag;
     }
 
-    // Smart (natural language, the default) or exact (substring) search;
-    // remembered, and in the URL as m=exact.
+    // Smart search (natural language, the default) or exact search
+    // (substring). The app remembers the choice. Exact search is m=exact in the URL.
     let searchMode = store.get('scry.searchMode') === 'exact' ? 'exact' : 'smart';
     function setMode(mode, remember = true) {
       searchMode = mode;
@@ -1824,7 +1827,7 @@
       return searchMode === 'smart' ? showSmartSearch(query) : showExactSearch(query);
     }
 
-    // Words of the understood topic, to highlight in snippets.
+    // The words of the topic, to highlight in snippets.
     function highlightWords(text, words) {
       const frag = document.createDocumentFragment();
       const ws = words.filter((w) => w.length > 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -1839,7 +1842,7 @@
       return frag;
     }
 
-    // When a session was active (the part that fits the query's times).
+    // When a session was active (the part that agrees with the times of the query).
     function fmtSpan(from, to) {
       if (!from) return '';
       const a = new Date(from);
@@ -1864,7 +1867,7 @@
         r = await scry.smart(query, selectedProject());
       } catch (err) {
         if (seq !== searchSeq) return;
-        // No smart index (an old app process, or it failed): exact search.
+        // Smart search is not available (503). Use exact search.
         if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
         wrap.firstChild.textContent = `Search failed: ${err.message}`;
         return;
@@ -1991,8 +1994,8 @@
       }
     });
     window.addEventListener('popstate', route);
-    // The Scry orb goes home (no session, no search) in place, without
-    // reloading the page; Back returns to where you were.
+    // The Scry orb goes to the home view (no session, no search) without a
+    // page reload. Back goes to the previous view.
     $('home').addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
@@ -2002,8 +2005,8 @@
       $('content').scrollTop = 0;
     });
     // ---------- auto refresh (every 5 seconds) ----------
-    // Session list, the open session, projects and the account, while the
-    // window is visible. The header shows what is happening.
+    // Refreshes the session list, the open session, the projects and the
+    // account while the window is visible. The header shows the refresh.
     const REFRESH_MS = 5000;
     const refresh = { state: 'idle', at: null, error: null, running: false };
     function renderRefresh() {
@@ -2031,8 +2034,8 @@
         refresh.state = 'error';
         refresh.error = err.message;
       } finally {
-        // Stop only when the current turn completes: every spin is at least
-        // one whole turn (half a second) and ends upright, never cut off.
+        // Stop only at the end of the current turn. Each spin is at least one
+        // full turn (half a second) and ends upright.
         const svg = $('refresh').querySelector('svg');
         let done = false;
         const stop = () => {
@@ -2043,8 +2046,8 @@
           renderRefresh();
         };
         svg.addEventListener('animationiteration', stop);
-        // If animation events do not come (e.g. animations disabled), stop
-        // after the half-second minimum anyway.
+        // If no animation events come (for example, animations are off),
+        // stop after half a second.
         setTimeout(stop, Math.max(0, 500 - (Date.now() - started)) + 600);
       }
     }
@@ -2052,7 +2055,7 @@
     setInterval(() => {
       if (!document.hidden) refreshNow();
     }, REFRESH_MS);
-    // Projects change rarely: every 30 seconds.
+    // Projects do not change frequently: refresh every 30 seconds.
     setInterval(() => { if (!document.hidden) loadProjects(); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
 
@@ -2062,7 +2065,7 @@
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
       else delete document.documentElement.dataset.theme;
       for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme));
-      // The native window (title bar) follows in the desktop app.
+      // The native window (title bar) also changes.
       postJson('cloud/theme', { theme }).catch(() => {});
     }
     for (const b of document.querySelectorAll('[data-theme-choice]')) {
@@ -2139,7 +2142,7 @@
     const fmtNum = (n) => Number(n || 0).toLocaleString();
     const dayLabel = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-    // One bar per UTC day (bytes), with a per-project tooltip.
+    // One bar for each UTC day (bytes), with a tooltip for each project.
     function barChart(days, byDay) {
       const plot = el('div', { className: 'plot' });
       const yaxis = el('div', { className: 'yaxis' });
@@ -2186,7 +2189,7 @@
       dlg.addEventListener('close', () => dlg.classList.remove('wide'), { once: true });
       const parts = [el('h2', {}, 'Analytics')];
 
-      // On this Mac: every session file, synced and Claude Code's own.
+      // On this Mac: all session files, synced and from Claude Code.
       let all = [];
       try { all = await scry.sessions(null); } catch (_) { /* shown as empty */ }
       const local = new Map();
@@ -2211,7 +2214,7 @@
             el('td', { className: 'num mono' }, fmtBytes(p.bytes)), el('td', {}, p.last ? fmtRel(p.last) : '–')))))),
       ));
 
-      // Synced to the account: the server's per-project and per-day counts.
+      // Synced to the account: the counts of the server for each project and day.
       if (cloudOn()) {
         const a = await cloudAction('analytics', { days: 30 });
         if (a.error) {
@@ -2254,8 +2257,8 @@
       refresh.at = Date.now();
       refresh.state = 'ok';
       renderRefresh();
-      // First launch: offer to set smart search up, once (the header chip
-      // and the menu offer it after that).
+      // First launch: offer to set up smart search, one time. After that, the
+      // header chip and the menu offer it.
       await loadSmartStatus();
       if (smartStatus && smartStatus.phase === 'off' && !store.get('scry.smartSetupOffered')) {
         setTimeout(() => {

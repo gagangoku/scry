@@ -1,7 +1,7 @@
 // Smart (natural-language) search: the query parser, and ranking sessions
 // by topic and time over fixture sessions in both transcript formats.
-// With the bundled model (npm run fetch-model) it checks meaning-based
-// matches too; without it, the word and time parts.
+// With the model (npm run fetch-model) it also checks meaning-based
+// matches. Without it, it checks the word and time parts.
 process.env.TZ = 'America/Los_Angeles';
 const assert = require('assert');
 const fs = require('fs');
@@ -246,13 +246,13 @@ async function rankingTests() {
 // data folder it is ready (or indexing) at start. The download itself needs
 // the network and is not run here.
 async function setupTests() {
-  const { createIngestServer } = require('../lib/core');
+  const { createLocalServer } = require('../lib/core');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scry-setup-'));
   const data = path.join(tmp, 'sessions');
   loggerSession(path.join(data, 'work', 'stripe.jsonl'), [[at(12, 2, 15), 'Hook up Stripe Checkout for storage subscriptions', 'Done.']]);
   const modelDir = path.join(tmp, 'app', 'models', 'bge-small-en-v1.5');
   let client = new IndexClient({ file: path.join(tmp, 'w.json'), semanticFile: path.join(tmp, 's.json'), modelDir, dirs: [data] });
-  const server = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html'), index: client });
+  const server = await createLocalServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html'), index: client });
   const base = `http://127.0.0.1:${server.address().port}`;
   const status = () => fetch(`${base}/smart/status`).then((r) => r.json());
   await client.update();
@@ -303,7 +303,7 @@ async function setupTests() {
     client.stop();
   }
   // Without a smart index the status route answers 503.
-  const plain = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html') });
+  const plain = await createLocalServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html') });
   assert.strictEqual((await fetch(`http://127.0.0.1:${plain.address().port}/smart/status`)).status, 503);
   plain.close();
   fs.rmSync(tmp, { recursive: true, force: true });

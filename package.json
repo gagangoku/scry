@@ -23,7 +23,6 @@
       "build-info.json",
       "lib/**",
       "public/**",
-      "claude-chat-logger/**",
       "!node_modules/onnxruntime-web/{lib,docs}/**",
       "!node_modules/onnxruntime-web/dist/*.map",
       "!node_modules/onnxruntime-web/dist/ort.{all,webgl,webgpu,jspi,bundle,wasm,min,mjs,js}*",

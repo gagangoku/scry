@@ -4,13 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Scry: search every Claude Code session</title>
-  <meta name="description" content="Scry records every Claude Code prompt, response, thinking block and tool call across your machines and cloud sessions, syncs them to your Mac end-to-end encrypted and makes all of it searchable. First 20 MB free." />
+  <meta name="description" content="Scry records every Claude Code prompt, response and thinking block across your machines and cloud sessions, syncs them to your Mac end-to-end encrypted and makes all of it searchable. First 20 MB free." />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0b0d12" />
   <meta property="og:title" content="Scry: search every Claude Code session" />
-  <meta property="og:description" content="Every prompt, response and tool call from Claude Code, captured, synced to your Mac and searchable." />
+  <meta property="og:description" content="Every prompt, response and thinking block from Claude Code, captured, synced to your Mac and searchable." />
   <meta property="og:image" content="https://usescry.com/apple-touch-icon.png" />
   <meta property="og:url" content="https://usescry.com/" />
   <meta property="og:type" content="website" />
@@ -276,7 +276,7 @@
     #download .sec-lede { margin-top: 14px; }
     #download .sec-lede code { font-size: .85em; background: var(--panel-2); padding: 1px 6px; border-radius: 5px; }
 
-    /* ---------- self-host ---------- */
+    /* ---------- security ---------- */
     .split { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; }
     @media (max-width: 900px) { .split { grid-template-columns: 1fr; gap: 36px; } }
     .checks { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 14px; }
@@ -360,9 +360,9 @@
 
   <header class="hero">
     <div class="wrap">
-      <span class="pill"><b>New</b> Thinking blocks and tool calls, captured live</span>
+      <span class="pill"><b>New</b> Thinking blocks, captured live</span>
       <h1>Every Claude Code session.<br /><span class="grad-text">Recorded. Searchable.</span></h1>
-      <p class="lede">Scry captures every prompt, response, thinking block and tool call from Claude Code, on laptops and in cloud sessions, syncs it all to the Scry app on your Mac, and makes every word searchable there.</p>
+      <p class="lede">Scry captures every prompt, response and thinking block from Claude Code, on laptops and in cloud sessions, syncs it all to the Scry app on your Mac, and makes every word searchable there.</p>
       <div class="cta-row">
         <a class="btn primary" href="/app">Get started free
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -724,7 +724,7 @@
   </footer>
 
   <script>
-    // Code samples point at the server that served this page.
+    // Code samples use the server that sent this page.
     document.querySelectorAll('[data-origin]').forEach((n) => { n.textContent = location.origin; });
 
     document.querySelectorAll('[data-copy]').forEach((b) => {
@@ -738,8 +738,8 @@
 
     const nav = document.getElementById('nav');
     const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
-    // Phone menu: the nav links drop down under the bar; any link, a tap
-    // outside or Escape closes it.
+    // Phone menu: the nav links open below the bar. A link, a tap outside the
+    // menu or Escape closes it.
     const menuBtn = document.getElementById('menu-btn');
     const setMenu = (open) => { nav.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', String(open)); };
     menuBtn.addEventListener('click', () => setMenu(!nav.classList.contains('open')));
@@ -753,7 +753,7 @@
     }, { threshold: 0.12 }) : null;
     document.querySelectorAll('.reveal').forEach((n) => (io ? io.observe(n) : n.classList.add('in')));
 
-    // Type a few queries into the mock search box.
+    // Type some queries into the example search box.
     const typed = document.getElementById('typed');
     const queries = ['exponential jitter', 'why did the deploy fail', 'migration rollback'];
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
