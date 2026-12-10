@@ -148,6 +148,7 @@ async function browserTest() {
     await page.goto('https://chatgpt.com/c/6830a1b2-0000-8000-9000-0123456789ab');
     const gs = 'chatgpt-6830a1b2-0000-8000-9000-0123456789ab';
     await waitFor(() => of(gs).length >= 2, 'the chatgpt messages');
+    assert.ok(of(gs).every((l) => l.source === 'chatgpt'), 'ChatGPT lines are tagged chatgpt');
     assert.strictEqual(of(gs)[0].prompt, 'How do I sort a list?\nIn Python');
     assert.strictEqual(of(gs)[1].model, 'gpt-5');
     assert.strictEqual(of(gs)[1].response, 'Use `sorted(xs)`.\n\n| fn | in place |\n| --- | --- |\n| sorted | no |\n| list.sort | yes |');
@@ -156,6 +157,7 @@ async function browserTest() {
     await page.goto('https://gemini.google.com/app/a1b2c3d4e5f60718');
     const ms = 'gemini-a1b2c3d4e5f60718';
     await waitFor(() => of(ms).length >= 2, 'the gemini messages');
+    assert.ok(of(ms).every((l) => l.source === 'gemini'), 'Gemini lines are tagged gemini');
     assert.strictEqual(of(ms)[0].prompt, 'What is 2+2?');
     assert.strictEqual(of(ms)[1].response, 'It is **4**.');
 
