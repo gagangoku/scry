@@ -350,6 +350,16 @@
     .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
     .seg button { flex: 1; border: 0; background: none; padding: 5px 6px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
     .seg button[aria-pressed="true"] { background: var(--active); color: var(--text); font-weight: 550; }
+    .menu-group + .menu-group { border-top: 0; margin-top: -4px; }
+    /* Transcript mode "normal" hides thinking, tool calls, tool results and raw
+       events; "verbose" shows every line. A search hit on a hidden line is
+       revealed (.reveal) so the jump still lands on it. */
+    body.transcript-normal .thread details.thinking,
+    body.transcript-normal .thread details.tool,
+    body.transcript-normal .thread .event-row:not(.reveal),
+    body.transcript-normal .thread .msg.quiet:not(.reveal) { display: none; }
+    body.transcript-normal .thread .reveal details.thinking,
+    body.transcript-normal .thread .reveal details.tool { display: block; }
     /* Analytics */
     .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
@@ -493,6 +503,13 @@
             <button type="button" data-theme-choice="system">System</button>
             <button type="button" data-theme-choice="light">Light</button>
             <button type="button" data-theme-choice="dark">Dark</button>
+          </div>
+        </div>
+        <div class="menu-group" role="group" aria-label="Transcript mode">
+          <div class="menu-label">Transcript mode</div>
+          <div class="seg" id="transcript-seg">
+            <button type="button" data-transcript-choice="normal" title="Messages only: hides thinking, tool calls and events">Normal</button>
+            <button type="button" data-transcript-choice="verbose" title="Shows every line of the log">Verbose</button>
           </div>
         </div>
         <button class="menu-item" type="button" role="menuitem" id="menu-smart">
@@ -1664,7 +1681,9 @@
     let viewOrigin = null;
     function agentMsg(parts, ts, line, badge) {
       const a = agentInfo(viewOrigin);
-      return el('div', { className: 'msg agent', dataset: { line } },
+      // Quiet: only thinking and tool blocks, which normal mode hides.
+      const quiet = parts.every((p) => p && p.tagName === 'DETAILS');
+      return el('div', { className: 'msg agent' + (quiet ? ' quiet' : ''), dataset: { line } },
         el('div', { className: 'avatar' + provClass(viewOrigin), title: originTitle(viewOrigin) || null }, viewOrigin ? a.avatar : 'AI'),
         el('div', { className: 'stack' },
           ...parts,
@@ -1849,6 +1868,8 @@
             [...thread.querySelectorAll('[data-line]')].find((n) => Number(n.dataset.line) >= Number(highlightLine))
           : null;
         scroller.style.scrollBehavior = 'auto';
+        // Normal transcript mode may hide the hit: show that one line.
+        if (target && !target.offsetParent) target.classList.add('reveal');
         if (target) {
           target.scrollIntoView({ block: 'center' });
           target.classList.add('highlight');
@@ -2139,6 +2160,17 @@
       b.addEventListener('click', () => { store.set('scry.theme', b.dataset.themeChoice); applyTheme(b.dataset.themeChoice); });
     }
     applyTheme(currentTheme());
+
+    // ---------- transcript mode ----------
+    function currentTranscript() { return store.get('scry.transcript') === 'verbose' ? 'verbose' : 'normal'; }
+    function applyTranscript(mode) {
+      document.body.classList.toggle('transcript-normal', mode === 'normal');
+      for (const b of document.querySelectorAll('[data-transcript-choice]')) b.setAttribute('aria-pressed', String(b.dataset.transcriptChoice === mode));
+    }
+    for (const b of document.querySelectorAll('[data-transcript-choice]')) {
+      b.addEventListener('click', () => { store.set('scry.transcript', b.dataset.transcriptChoice); applyTranscript(b.dataset.transcriptChoice); });
+    }
+    applyTranscript(currentTranscript());
 
     // ---------- menu ----------
     const menu = $('menu');
