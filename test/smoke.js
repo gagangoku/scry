@@ -67,6 +67,20 @@ function append(dataDir, project, id, text) {
   assert.strictEqual(web['uuid-1'], 'https://claude.ai/code/session_01Xyz');
   assert.strictEqual(web['uuid-2'], null);
 
+  // Chats from the Chrome extension link to their site; other URLs are dropped
+  fs.writeFileSync(path.join(webDir, 'w', 'chatgpt-abc.jsonl'),
+    '{"kind":"prompt","prompt":"q","source":"chatgpt","web_url":"https://chatgpt.com/c/abc-123"}\n');
+  fs.writeFileSync(path.join(webDir, 'w', 'gemini-bad.jsonl'),
+    '{"kind":"prompt","prompt":"q","source":"gemini","web_url":"https://evil.example/app/1"}\n');
+  const chats = Object.fromEntries(listSessions({ dataDir: webDir, project: 'w' }).map((x) => [x.id, x]));
+  assert.strictEqual(chats['chatgpt-abc'].webUrl, 'https://chatgpt.com/c/abc-123');
+  assert.strictEqual(chats['chatgpt-abc'].source, 'chatgpt');
+  assert.strictEqual(chats['gemini-bad'].webUrl, null);
+  assert.strictEqual(chats['gemini-bad'].source, 'gemini');
+  assert.strictEqual(chats['session_01Abc'].source, null);
+  fs.rmSync(path.join(webDir, 'w', 'chatgpt-abc.jsonl'));
+  fs.rmSync(path.join(webDir, 'w', 'gemini-bad.jsonl'));
+
   // Git repos: from the plugin's `repos` field (validated), and for local
   // transcripts from <cwd>/.git/config's origin plus the line's gitBranch
   fs.writeFileSync(path.join(webDir, 'w', 'session_01Repo.jsonl'),

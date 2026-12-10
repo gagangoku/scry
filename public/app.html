@@ -1732,11 +1732,13 @@
           setTimeout(() => { copyBtn.textContent = 'Copy id'; }, 1200);
         },
       }, 'Copy id');
-      // Cloud sessions link to their web chat on claude.ai.
+      // Cloud sessions link to their web chat on claude.ai. Chats from the
+      // Chrome extension link to the chat on their site.
+      const site = { chatgpt: ['ChatGPT', 'chatgpt.com'], gemini: ['Gemini', 'gemini.google.com'] }[s.source] || ['Claude', 'claude.ai'];
       const webBtn = s.webUrl ? el('a', {
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
-        title: 'Open this session’s chat on claude.ai',
-      }, 'Open in Claude ↗') : null;
+        title: `Open this session’s chat on ${site[1]}`,
+      }, `Open in ${site[0]} ↗`) : null;
       const archiveBtn = el('button', {
         className: 'icon-btn', type: 'button',
         title: s.archivedAt ? 'Show this session in the list and in search again' : 'Hide this session from the list and from search',
