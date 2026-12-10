@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProc
 const path = require('path');
 const os = require('os');
 const { createLocalServer } = require('./lib/core');
+const { defaultLocalProjects } = require('./lib/agents');
 const { loadBuildInfo, reportedVersion } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
@@ -27,11 +28,12 @@ const CONFIG = {
   HOST: '127.0.0.1',
   DATA_DIR: path.join(os.homedir(), '.jsonl-sessions'),
   SEARCH_DIRS: [path.join(os.homedir(), '.jsonl-sessions')],
-  // Read-only projects that show the Claude Code transcripts on this
-  // computer. You can open and search them like synced projects.
-  LOCAL_PROJECTS: {
-    'claude-code-local': path.join(os.homedir(), '.claude', 'projects'),
-  },
+  // Read-only projects that show the sessions that coding agents keep on
+  // this computer: claude-code-local (~/.claude/projects), codex-local
+  // (~/.codex, or CODEX_HOME) and antigravity-local (~/.gemini/antigravity).
+  // You can open and search them like synced projects. Each is a source
+  // { dir, agent }; lib/agents.js knows the layout and format of each agent.
+  LOCAL_PROJECTS: defaultLocalProjects(os.homedir(), process.env),
   MAX_RESULTS: 200,
   // The scry server that the app syncs from, and the Google OAuth client
   // ("Desktop app" type) for sign-in and Drive backup. The build workflow
@@ -94,8 +96,8 @@ app.whenReady().then(async () => {
   const appDir = app.getPath('userData');
   console.log(`scry: sessions in ${CONFIG.DATA_DIR}, app state (sync.json, account.json) in ${appDir}`);
   process.on('unhandledRejection', (err) => console.error('scry: unhandled rejection:', err));
-  // The search index includes synced sessions and Claude Code's own
-  // transcripts. It runs in a separate process. With a large
+  // The search index includes synced sessions and the local sessions of each
+  // agent (Claude Code, Codex, Antigravity). It runs in a separate process. With a large
   // ~/.claude/projects, it can take minutes to load, build and save the index.
   // In this process, that stopped the local server and the window was blank.
   index = new IndexClient({
@@ -172,7 +174,7 @@ app.whenReady().then(async () => {
   // Start sync in the background, and index the files that are on disk.
   cloud.start();
   index.update();
-  // Claude Code adds to ~/.claude/projects all the time. Update the index
+  // The agents add to their session folders all the time. Update the index
   // every minute.
   setInterval(() => index.update(), 60 * 1000);
 
