@@ -1,6 +1,8 @@
 # scry
 
-Scry records Claude Code sessions and makes them searchable on your Mac.
+Scry records Claude Code sessions and makes them searchable on your Mac. It
+also shows and searches the local sessions of OpenAI **Codex** and Google
+**Antigravity** (see [Agents](#agents)).
 
 ```
 Claude Code ──POST /ingest──▶ scry server ──sync──▶ Scry for Mac ──backup──▶ your Google Drive
@@ -288,7 +290,8 @@ see the update screens.
 
 The window shows the local server of the app (`http://127.0.0.1:9999/app`,
 only on localhost). This server shows the sessions in `~/.jsonl-sessions/`
-and `~/.claude/projects/`.
+and the local sessions of each agent (`~/.claude/projects/`, `~/.codex/`,
+`~/.gemini/antigravity/`; see [Agents](#agents)).
 
 - **Sign in** (header, **Sign in to sync**): Google OAuth for installed apps
   in the system browser, with a loopback redirect and PKCE
@@ -391,18 +394,34 @@ workflow, in place of `mac.identity: "-"`.
 
 - **Project menu** in the header: one project, or **All projects**. It
   applies to the session list and to search.
-- **claude-code-local**: a read-only project that shows the Claude Code
-  transcripts in `~/.claude/projects/` on this Mac. Its sessions are
-  `~/.claude/projects/<folder>/<id>.jsonl`. (Subagent transcripts in deeper
-  folders are searched but not listed.) It has no token.
+- **Local projects**: read-only projects that show the sessions that each
+  coding agent keeps on this Mac. They have no token. See [Agents](#agents).
+  - **claude-code-local**: `~/.claude/projects/<folder>/<id>.jsonl`.
+    (Subagent transcripts in deeper folders are searched but not listed.)
+  - **codex-local**: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`
+    and `~/.codex/archived_sessions/` (`$CODEX_HOME` if it is set).
+  - **antigravity-local**:
+    `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+    (or `transcript.jsonl`), with the title from
+    `annotations/<id>.pbtxt`. (`SCRY_ANTIGRAVITY_DIR` changes the folder.)
+- **Origin** of each session, as chips in the sidebar and the session header:
+  the agent (a dot in the color of its model vendor), the client, the
+  environment and the model, for example *Codex · App · Local ·
+  gpt-5.6-sol* or *Claude Code · Web · Cloud*. The sidebar filter matches
+  them too (type `codex`, `gemini`, `cloud`, `ide`, `opus`...).
+  `/sessions` and `/session` return it as `agent` and `origin` (see
+  [Agents](#agents)).
 - **Sessions** sidebar: all sessions with their name (the first prompt, or
   else the id), id, created time (the `ts` of the first line) and last
   update, newest first, with a filter box.
 - Click a session to open its full log as a chat: user prompts on the
   right, agent responses on the left with Markdown, thinking that you can
-  open and close, tool calls and results (in Claude Code transcripts), and a
+  open and close, tool calls and results (in agent transcripts), and a
   badge on stopped turns and turns with errors. The viewer reads the
-  chat-logger format and Claude Code transcript lines.
+  chat-logger format and Claude Code transcript lines. The local server
+  converts the lines of other agents to Claude Code transcript lines, and
+  leaves out the lines that are not part of the chat (token counts,
+  settings, the context that Codex adds to each turn).
 - Cloud (claude.ai/code) sessions have an **Open in Claude** button in the
   session header. It opens the web chat of the session,
   `https://claude.ai/code/session_01...`, in the default browser. A session
@@ -511,6 +530,54 @@ Smart search runs only on the Mac, in the process of the search index
 
 The port, data folder, local projects, server URL and Google client are in
 `CONFIG` at the top of `main.js`.
+
+## Agents
+
+[`lib/agents.js`](lib/agents.js) has one adapter for each coding agent.
+Everything that reads session files (the session list, the viewer, exact
+search, the word index and smart search) goes through it, so a new agent is
+one new adapter.
+
+| Agent | Model vendor | Local folder | Line format |
+|---|---|---|---|
+| `claude-code` | Anthropic | `~/.claude/projects` | Claude Code transcript; chat-logger lines (synced) |
+| `codex` | OpenAI | `~/.codex` (`sessions/`, `archived_sessions/`) | Codex rollout: `session_meta`, `turn_context`, `response_item`, `event_msg` |
+| `antigravity` | Google | `~/.gemini/antigravity` (`brain/<id>/…`) | Antigravity steps: `USER_INPUT`, `PLANNER_RESPONSE`, ... |
+
+An adapter knows:
+
+- **Layout**: which files under its folder are sessions, and the session id
+  of each file (the file name for Claude Code, the UUID at the end of the
+  rollout file for Codex, the `brain/` folder for Antigravity). Other files
+  (Codex's `history.jsonl`, Antigravity's copies of the transcript in
+  `chunks/`) are not listed, indexed or searched.
+- **Format**: whether a line is in its format (`sniff`), and how to convert
+  it to a canonical message, which has the shape of a Claude Code
+  transcript line (`{type: user|assistant, timestamp, message: {content:
+  [text | thinking | tool_use | tool_result]}}`). The synced folder
+  (`~/.jsonl-sessions`) is not tied to one agent: the agent of each file
+  comes from its first lines. Thus lines of any agent can be synced.
+- **Origin**: where a session came from, from its first 256 KB:
+
+  | Field | Values | Claude Code | Codex | Antigravity |
+  |---|---|---|---|---|
+  | `agent` | `claude-code`, `codex`, `antigravity` | | | |
+  | `provider` | `anthropic`, `openai`, `google` (or another `model_provider` id) | from the model | from the model, else `session_meta.model_provider` | from the model |
+  | `client` | `cli`, `desktop`, `ide`, `web`, `sdk`, `ci` | `entrypoint` (`CLAUDE_CODE_ENTRYPOINT`: `cli`, `claude-vscode`, `claude-desktop`, `sdk-ts`, ...); `web` for cloud sessions | `session_meta.originator` (`codex_cli_rs`, `codex_vscode`, `Codex Desktop`, `codex_exec`), else `.source` | `desktop` |
+  | `environment` | `local`, `remote` | `remote` for a claude.ai/code session (a `session_01...` id, `remote_session_id`, or `remote: true`); `local` in a local project or with an `entrypoint` | `local` in a local project | `local` in a local project |
+  | `model` | the model id | `message.model` | `turn_context.model` | `model` of a step |
+
+  `version` (the agent's version) and `entrypoint` (the raw value of the
+  client) are also returned. A value that is not known is `null`.
+
+To add an agent, add an adapter to `ADAPTERS` (layout, `sniff`, `normalize`,
+`describe`, and optionally `title`, `remote` and `cwd` for the session title
+and git repo) and its folder to `defaultLocalProjects`. Then add its avatar
+and label to `AGENTS` in `public/app.html`.
+
+Only Claude Code sessions sync through the scry server today (with the
+plugin). Codex and Antigravity sessions are read from the folders on the
+Mac.
 
 ## Plugin
 
