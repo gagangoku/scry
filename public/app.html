@@ -269,7 +269,8 @@
     .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
     .understood .chip { font-weight: 500; }
     .results-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
-    .results-note .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+    .mode-banner { font-size: 12px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin: 0 0 12px; }
+    .results-note .linkish, .mode-banner .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
     /* Smart search set-up: header chip and dialog */
     .smart-chip {
       display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; flex: none;
@@ -1948,7 +1949,8 @@
       renderList();
       const seq = ++searchSeq;
       content.innerHTML = '';
-      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      const head = el('div', { className: 'results-head' }, 'Searching…');
+      const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
       content.append(el('div', { id: 'scroller' }, wrap));
       let r;
       try {
@@ -1957,13 +1959,13 @@
         if (seq !== searchSeq) return;
         // Smart search is not available (503). Use exact search.
         if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
-        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        head.textContent = `Search failed: ${err.message}`;
         return;
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
       const n = r.results.length;
-      wrap.firstChild.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first${scopeNote()}`;
+      head.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
       const q = r.query || { topic: '', labels: [] };
       wrap.append(el('div', { className: 'understood' },
         'Looking for',
@@ -2017,19 +2019,20 @@
       renderList();
       const seq = ++searchSeq;
       content.innerHTML = '';
-      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      const head = el('div', { className: 'results-head' }, 'Searching…');
+      const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
       content.append(el('div', { id: 'scroller' }, wrap));
       let hits;
       try {
         hits = await scry.search(query, selectedProject());
       } catch (err) {
         if (seq !== searchSeq) return;
-        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        head.textContent = `Search failed: ${err.message}`;
         return;
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
-      wrap.firstChild.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope}${scopeNote()} (archived sessions are not searched)`;
+      head.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope} (archived sessions are not searched)`;
       for (const h of hits) {
         const linked = h.session !== undefined;
         wrap.append(el('button', {
@@ -2166,7 +2169,14 @@
     function currentTranscript() { return store.get('scry.transcript') === 'verbose' ? 'verbose' : 'normal'; }
     // Normal mode searches only what it shows: prompts and answers.
     function chatParam() { return currentTranscript() === 'normal' ? '&chat=1' : ''; }
-    function scopeNote() { return currentTranscript() === 'normal' ? ', prompts and answers only' : ''; }
+    // Above search results in normal mode: what is searched, and a way to
+    // search everything.
+    function transcriptBanner() {
+      if (currentTranscript() !== 'normal') return null;
+      return el('div', { className: 'mode-banner' },
+        el('span', {}, 'Normal transcript mode: searching only your prompts and the AI’s answers, not thinking, tool calls or tool results. '),
+        el('button', { className: 'linkish', type: 'button', onclick: () => document.querySelector('[data-transcript-choice="verbose"]').click() }, 'Search everything (Verbose)'));
+    }
     function applyTranscript(mode) {
       document.body.classList.toggle('transcript-normal', mode === 'normal');
       for (const b of document.querySelectorAll('[data-transcript-choice]')) b.setAttribute('aria-pressed', String(b.dataset.transcriptChoice === mode));
