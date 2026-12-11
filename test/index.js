@@ -94,6 +94,26 @@ const { searchJsonl } = require('../lib/core');
   assert.strictEqual(await client.candidates('giraffe'), null, 'stopped: scan everything');
   assert.strictEqual(await client.update(), 0, 'update never rejects');
 
+  // Pasted images' base64 bytes are neither indexed nor searched: no junk
+  // words, no "too long" flag, no hits inside the bytes; the prompt still is
+  const m = path.join(dir, 'p', 'media.jsonl');
+  const b64 = require('crypto').randomBytes(256 * 1024).toString('base64');
+  const imgLine = (data) => JSON.stringify({ kind: 'prompt', prompt: 'octopus screenshot',
+    attachments: [{ type: 'image', mediaType: 'image/png', data }] });
+  const transcriptLine = JSON.stringify({ type: 'user', message: { content: [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: b64 } }] } });
+  fs.writeFileSync(m, imgLine(b64) + '\n' + transcriptLine + '\n');
+  const before = idx.words.size;
+  await idx.update();
+  assert.ok(idx.words.size - before < 20, `image bytes indexed: ${idx.words.size - before} new words`);
+  assert.ok(!idx.files.get(m).long, 'image bytes flagged the file as long');
+  assert.ok(has('octopus', m));
+  const probe = b64.slice(1000, 1012);
+  assert.deepStrictEqual(await searchJsonl({ dirs: [dir], query: probe }), [], 'hit inside image bytes');
+  const hit = await searchJsonl({ dirs: [dir], query: 'octopus' });
+  assert.strictEqual(hit.length, 1);
+  assert.ok(hit[0].snippet.length < 300 && !hit[0].snippet.includes(b64.slice(0, 64)));
+
   // Chat only (normal transcript mode): prompts and answers, not thinking,
   // tool calls or tool results.
   const cdir = path.join(tmp, 'chat');
