@@ -161,8 +161,12 @@ async function browserTest() {
     assert.strictEqual(of(ms)[0].prompt, 'What is 2+2?');
     assert.strictEqual(of(ms)[1].response, 'It is **4**.');
 
-    // Stats for the popup
-    const stats = await sw.evaluate(async () => (await chrome.storage.local.get('stats')).stats);
+    // Stats for the popup. The extension counts a batch after the server
+    // answers, so the count can trail the last upload by a moment.
+    let stats;
+    const readStats = async () => { stats = await sw.evaluate(async () => (await chrome.storage.local.get('stats')).stats); };
+    await waitFor(() => { void readStats(); return stats && stats.sent.gemini === 2; }, 'the popup counts', 5000).catch(() => {});
+    await readStats();
     assert.deepStrictEqual(stats.sent, { 'claude.ai': 2, chatgpt: 2, gemini: 2 });
     assert.strictEqual(stats.queued, 0);
     assert.strictEqual(stats.lastError, null);
