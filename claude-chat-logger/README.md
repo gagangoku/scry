@@ -5,7 +5,7 @@ A Claude Code plugin that saves each user prompt and agent response to a JSONL f
 ## What it does
 
 - Logs two kinds of JSON lines:
-  - `{kind: "prompt", ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, prompt}` when you send a prompt. Thus a long or stopped turn does not lose the prompt.
+  - `{kind: "prompt", ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, prompt, attachments?}` when you send a prompt. Thus a long or stopped turn does not lose the prompt. `attachments` lists the pasted images and documents as `{type, mediaType?, filename?, data?}`. `data` is the base64 bytes that the model got. An item over 10 MB (`maxAttachmentBytes`), or one that the engine could not read, keeps only its kind and a `note`. Scry shows the images in the session and does not search their bytes.
   - `{kind: "response", ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, turn_id, reason, response, thinking?}` when the turn ends, for all reasons (`reason` tells which, also for stopped turns and errors). `thinking` is the streamed thinking of the model for that turn. A pass-through `turn.step` hook gets it. Subagent turns are not logged.
 - `remote_session_id` is the claude.ai/code session id (`session_01...`). In cloud sessions, the plugin gets it from the `claude-code-remote` MCP server. It is also the scry session key, so Scry can open the session on claude.ai/code. Outside cloud sessions, the plugin uses the local session UUID.
 - `repos` is the list of git repositories of the session, `[{name: "owner/repo", url, branch?}]`. In cloud sessions, it comes from `get_session` of the `claude-code-remote` MCP server. In other sessions, it is the `origin` remote and current branch of the working directory. Scry shows it on the session. If there are no repos, the field is not included.
@@ -29,6 +29,10 @@ If scry is not available or refuses the token, the plugin shows a warning one ti
 - **402**: the storage plan of the account is full. Add storage in Scry. The plugin sends the lines after that.
 - **507**: the server has 50 MB that did not sync to the Mac. Open Scry on the Mac.
 - **409**: the encryption key of the account was replaced. Get a new token in Scry.
+
+The plugin's limits, paths and timeouts are all in [`hooks/config.ts`](hooks/config.ts). Change them there and re-install the plugin.
+
+If scry refuses a prompt line because it is too large (413) or the storage is full (402), the plugin sends the line again without the bytes of its attachments. The local file keeps the bytes. Thus the line does not stop the lines after it.
 
 ## Install in Claude Code cloud environments
 

@@ -210,6 +210,12 @@
     .bubble { padding: 10px 14px; border-radius: 16px; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
     .msg.user .bubble { background: var(--user-bubble); color: var(--user-text); border-bottom-right-radius: 5px; white-space: pre-wrap; box-shadow: var(--shadow); }
     .msg.agent .bubble { background: var(--agent-bubble); border: 1px solid var(--border); border-bottom-left-radius: 5px; box-shadow: var(--shadow); }
+    .media { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: flex-start; max-width: 100%; }
+    .media img {
+      display: block; max-width: min(100%, 420px); max-height: 320px; border-radius: 12px;
+      border: 1px solid var(--border); background: var(--panel-2); cursor: zoom-in; box-shadow: var(--shadow);
+    }
+    .media .chip { font-size: 12px; }
     .meta { font-size: 11px; color: var(--faint); padding: 0 6px; display: flex; gap: 6px; align-items: center; }
     .msg.highlight { background: var(--mark); }
     details.thinking, details.tool, details.event {
@@ -1252,12 +1258,27 @@
 
     // The update policy of the server (cloud.update). "required" blocks the
     // app. "available" shows a banner until the user closes it for that version.
+    // When the update comes as a code bundle (u.hot), it downloads by itself
+    // and a restart installs it. Otherwise it is a DMG to download.
     function renderUpdate() {
       const u = cloud && cloud.update;
+      const hot = (u && u.hot) || {};
+      const hotFor = (v) => hot.version === v && ['downloading', 'ready'].includes(hot.state);
       const block = $('update-required');
       const banner = $('update-banner');
       if (!u) { block.hidden = true; banner.hidden = true; return; }
-      if (u.required) {
+      if (u.required && hotFor(u.latest)) {
+        // Downloading the code bundle; the app restarts into it when ready.
+        block.replaceChildren(el('div', { className: 'update-card' },
+          el('div', { className: 'big-orb', style: 'width:52px;height:52px;margin:0' }),
+          el('h1', {}, hot.state === 'ready' ? 'Restarting to update…' : 'Updating Scry…'),
+          el('p', {}, `Scry ${u.latest} is downloading. Scry restarts by itself when it is ready. Your sessions on this Mac are safe.`),
+          hot.state === 'ready' ? el('div', { className: 'acct-row' },
+            el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('restart-update') }, 'Restart now')) : null,
+        ));
+        block.hidden = false;
+        if (dlg.open) dlg.close();
+      } else if (u.required) {
         const err = el('div', { className: 'error' });
         block.replaceChildren(el('div', { className: 'update-card' },
           el('div', { className: 'big-orb', style: 'width:52px;height:52px;margin:0' }),
@@ -1280,7 +1301,17 @@
         block.hidden = true;
       }
       const dismissed = store.get('scry.update.dismissed');
-      if (!u.required && u.available && dismissed !== u.latest) {
+      if (!u.required && u.available && hot.state === 'ready' && hot.version === u.latest) {
+        // Not dismissable for good: it installs at the next launch anyway.
+        banner.replaceChildren(
+          el('span', {}, `Scry ${u.latest} is ready. Restart to update, or it installs the next time Scry starts.${u.notes ? ' ' + u.notes.split('\n')[0] : ''}`),
+          el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('restart-update') }, 'Restart to update'),
+          dismissed !== `ready:${u.latest}` ? el('button', { className: 'later', type: 'button', onclick: () => { store.set('scry.update.dismissed', `ready:${u.latest}`); renderUpdate(); } }, 'Later') : null,
+        );
+        banner.hidden = dismissed === `ready:${u.latest}`;
+      } else if (!u.required && u.available && hotFor(u.latest)) {
+        banner.hidden = true; // still downloading: say nothing yet
+      } else if (!u.required && u.available && dismissed !== u.latest) {
         banner.replaceChildren(
           el('span', {}, `Scry ${u.latest} is available (you have ${u.current}).${u.notes ? ' ' + u.notes.split('\n')[0] : ''}`),
           el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('download-update') }, 'Update'),
@@ -1675,11 +1706,42 @@
     const detailsBlock = (cls, label, bodyNode) =>
       el('details', { className: cls }, el('summary', {}, label), bodyNode);
 
-    function userMsg(text, ts, line) {
+    // Images and documents of a user prompt, normalized from the chat-logger's
+    // attachments ({type, mediaType, filename, data}) and from transcript content
+    // blocks ({type: 'image'|'document', source: {type: 'base64', media_type, data}}).
+    function mediaOf(items) {
+      const out = [];
+      for (const b of items || []) {
+        if (!b || (b.type !== 'image' && b.type !== 'document')) continue;
+        const src = b.source || {};
+        const mediaType = b.mediaType || src.media_type || '';
+        const data = typeof b.data === 'string' ? b.data : (src.type === 'base64' && typeof src.data === 'string' ? src.data : '');
+        const url = data ? `data:${mediaType || 'application/octet-stream'};base64,${data}` : (src.type === 'url' ? src.url : '');
+        out.push({ type: b.type, mediaType, filename: b.filename || b.title || '', url, note: b.note || '' });
+      }
+      return out;
+    }
+    function mediaNode(media) {
+      if (!media.length) return null;
+      return el('div', { className: 'media' }, media.map((m) => {
+        const label = m.filename || m.mediaType || m.type;
+        if (m.type === 'image' && m.url) {
+          return el('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer', title: label },
+            el('img', { src: m.url, alt: label, loading: 'lazy' }));
+        }
+        const text = `${m.type === 'image' ? '🖼' : '📄'} ${label}${m.url ? '' : ' (not saved)'}`;
+        return m.url
+          ? el('a', { className: 'chip', href: m.url, download: m.filename || '', title: label }, text)
+          : el('span', { className: 'chip', title: m.note || 'The bytes were not logged' }, text);
+      }));
+    }
+
+    function userMsg(text, ts, line, media = []) {
       return el('div', { className: 'msg user', dataset: { line } },
         el('div', { className: 'avatar' }, 'You'),
         el('div', { className: 'stack' },
-          el('div', { className: 'bubble' }, text),
+          mediaNode(media),
+          text || !media.length ? el('div', { className: 'bubble' }, text) : null,
           ts ? el('div', { className: 'meta', title: fmtFull(ts) }, fmtTime(ts)) : null,
         ));
     }
@@ -1702,8 +1764,15 @@
     const thinkingBlock = (t) => detailsBlock('thinking', 'Thinking', el('div', { className: 'body' }, t));
     const toolUseBlock = (b) => detailsBlock('tool', ['🔧 ', el('span', { className: 'mono' }, b.name || 'tool')],
       el('pre', {}, stringify(b.input)));
-    const toolResultBlock = (b) => detailsBlock('tool', ['↩ ', b.is_error ? 'Tool error' : 'Tool result'],
-      el('pre', {}, typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c) => c.text || stringify(c)).join('\n') : stringify(b.content)));
+    const toolResultBlock = (b) => {
+      const items = Array.isArray(b.content) ? b.content : null;
+      const media = mediaOf(items);
+      const text = typeof b.content === 'string' ? b.content
+        : items ? items.filter((c) => c && c.type !== 'image' && c.type !== 'document').map((c) => c.text || stringify(c)).join('\n')
+        : stringify(b.content);
+      return detailsBlock('tool', ['↩ ', b.is_error ? 'Tool error' : 'Tool result', media.length ? ` · ${media.length} image${media.length > 1 ? 's' : ''}` : ''],
+        el('div', {}, text ? el('pre', {}, text) : null, mediaNode(media)));
+    };
 
     // One rendered row (or null) for each line. Reads the chat-logger format
     // ({kind: prompt|response}) and Claude Code transcript lines
@@ -1714,7 +1783,7 @@
           detailsBlock('event', `Unparsed line ${line}`, el('pre', {}, raw)));
       }
       const ts = data.ts || data.timestamp || null;
-      if (data.kind === 'prompt') return userMsg(data.prompt || '', ts, line);
+      if (data.kind === 'prompt') return userMsg(data.prompt || '', ts, line, mediaOf(data.attachments));
       if (data.kind === 'response') {
         const parts = [];
         if (data.thinking) parts.push(thinkingBlock(data.thinking));
@@ -1729,7 +1798,8 @@
         if (data.type === 'user') {
           const text = textOf(blocks);
           const tools = blocks.filter((b) => b && b.type === 'tool_result');
-          if (text && !tools.length) return userMsg(text, ts, line);
+          const media = mediaOf(blocks);
+          if ((text || media.length) && !tools.length) return userMsg(text, ts, line, media);
           if (tools.length) return agentMsg(tools.map(toolResultBlock), ts, line);
           return null;
         }
@@ -2222,7 +2292,10 @@
       const u = cloud && cloud.update;
       const row = (k, v) => (v ? el('div', { className: 'kv' }, el('span', {}, k), el('b', { className: 'mono' }, v)) : null);
       const updateLine = el('div', { className: 'kv' }, el('span', {}, 'Updates'), el('b', {},
-        !u || !u.latest ? 'No release info' : u.required ? `Update required (${u.minimum}+)` : u.available ? `Scry ${u.latest} is available` : 'Up to date'));
+        !u || !u.latest ? 'No release info' : u.required ? `Update required (${u.minimum}+)`
+          : u.available && u.hot && u.hot.state === 'ready' && u.hot.version === u.latest ? `Scry ${u.latest} is ready: restart to install`
+          : u.available && u.hot && u.hot.state === 'downloading' && u.hot.version === u.latest ? `Downloading Scry ${u.latest}…`
+          : u.available ? `Scry ${u.latest} is available` : 'Up to date'));
       const check = el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
         check.disabled = true; check.textContent = 'Checking…';
         await cloudAction('check-update');
@@ -2238,6 +2311,7 @@
           row('Built', b.builtAt ? fmtFull(b.builtAt) : ''),
           row('Platform', b.app === 'mac' ? `macOS · ${b.arch}` : b.app || ''),
           row('Electron', b.electron || ''),
+          row('Installed app', b.bundle ? `${b.shellVersion} (running code update ${b.bundle})` : ''),
           cloud ? updateLine : null,
         ),
         cloud ? el('div', { className: 'acct-sec' },
@@ -2252,7 +2326,9 @@
               el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('show-log') }, 'Show in Finder'))),
         ) : null,
         el('div', { className: 'actions' },
-          cloud && u && u.available ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,
+          cloud && u && u.available && u.hot && u.hot.state === 'ready' && u.hot.version === u.latest
+            ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('restart-update') }, 'Restart to update')
+            : cloud && u && u.available && !(u.hot && u.hot.state === 'downloading') ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,
           cloud ? check : null,
           el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Done')),
       );

@@ -1,11 +1,17 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, PromptSubmitAttachment, Register } from 'claude-code'
+import { CONFIG } from './config.ts'
 
 // One JSON object on each line. There are two kinds:
-//   { kind: "prompt",   ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, prompt }
+//   { kind: "prompt",   ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, prompt, attachments? }
 //   { kind: "response", ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, turn_id, reason, response, thinking? }
 // A prompt is logged when the user sends it. A response is logged when the
 // turn ends, for all reasons (also when it is stopped or has an error). Thus
 // a long or stopped turn does not lose the prompt.
+// attachments is the list of pasted images and documents of a prompt:
+// { type, mediaType?, filename?, data? }. data is the base64 bytes that the
+// model got. It is not included when the engine cannot read the item or the
+// item is over CONFIG.maxAttachmentBytes (config.ts). The copy sent to scry also has no data
+// when scry refuses the line for its size or for storage.
 // remote_session_id is the claude.ai/code session id (session_01...). The
 // plugin tries to find it in cloud sessions. It is also the scry session key.
 // repos is the list of git repositories of the session:
@@ -14,7 +20,7 @@ import type { EngineInterface, Register } from 'claude-code'
 // client: cli, claude-vscode, claude-desktop, sdk-ts, ...), and remote is true
 // in a cloud container (CLAUDE_CODE_REMOTE). Scry shows them as the origin of
 // the session (lib/agents.js).
-const LOG = '$HOME/.claude/chat-log.jsonl'
+const LOG = CONFIG.logFile
 
 // Three environment variables control the upload to scry:
 // SCRY_INGEST_URL — the scry ingest URL, for example https://usescry.com/ingest.
@@ -94,7 +100,7 @@ function webUrlOfRemote(url: string, name: string): string {
 async function reposFromGit($: EngineInterface): Promise<Repo[]> {
   const r = await $.process.run(
     ['sh', '-c', 'git remote get-url origin 2>/dev/null && git rev-parse --abbrev-ref HEAD 2>/dev/null'],
-    { timeoutMs: 5000 },
+    { timeoutMs: CONFIG.timeoutsMs.gitLookup },
   )
   const [url, branch] = r.stdout.split('\n').map((l) => l.trim())
   const name = url ? repoName(url) : null
@@ -105,7 +111,7 @@ async function reposFromGit($: EngineInterface): Promise<Repo[]> {
 // Finds the repos one time. If it finds none, it tries again on the next few
 // logs (the MCP server can connect after the session starts).
 async function resolveRepos($: EngineInterface): Promise<void> {
-  if (repos !== null && (repos.length > 0 || repoTries >= 3)) return
+  if (repos !== null && (repos.length > 0 || repoTries >= CONFIG.repoLookupTries)) return
   repoTries++
   let found: Repo[] = []
   try {
@@ -173,8 +179,8 @@ async function resolveRuntime($: EngineInterface): Promise<void> {
 
 async function appendLine($: EngineInterface, line: string): Promise<void> {
   const r = await $.process.run(
-    ['sh', '-c', `mkdir -p "$HOME/.claude" && cat >> "${LOG}"`],
-    { stdin: line + '\n', timeoutMs: 10000 },
+    ['sh', '-c', `mkdir -p "$(dirname "${LOG}")" && cat >> "${LOG}"`],
+    { stdin: line + '\n', timeoutMs: CONFIG.timeoutsMs.appendLine },
   )
   if (r.exitCode !== 0) throw new Error(r.stderr.slice(0, 300))
 }
@@ -242,7 +248,7 @@ async function seal($: EngineInterface, pub: string, project: string, session: s
       // This WebCrypto has no P-256 ECDH. Use node.
     }
   }
-  const r = await $.process.run(['node', '-e', NODE_SEAL], { stdin: JSON.stringify({ pub, project, session, line }), timeoutMs: 15000 })
+  const r = await $.process.run(['node', '-e', NODE_SEAL], { stdin: JSON.stringify({ pub, project, session, line }), timeoutMs: CONFIG.timeoutsMs.encrypt })
   if (r.exitCode !== 0 || !r.stdout.startsWith('{')) throw new Error(`encryption failed: ${r.stderr.slice(0, 200)}`)
   return r.stdout
 }
@@ -269,9 +275,25 @@ async function ingest($: EngineInterface, url: string, project: string, line: st
   if (res.status === 402) throw new Error('HTTP 402: scry storage limit reached, add storage in the Scry app or at /app')
   // 507: the server has 50 MB that did not sync to the Scry Mac app.
   if (res.status === 507) throw new Error('HTTP 507: scry is waiting for your Mac to sync, open the Scry app')
+  if (res.status === 413) throw new IngestTooLarge('HTTP 413: line too large for scry')
   // 409: the encryption key of the account was replaced (or is not set up).
   if (res.status === 409) throw new Error('HTTP 409: this token is for an old encryption key, generate a new token in Scry for Mac')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+class IngestTooLarge extends Error {}
+
+// A prompt line without its attachments' bytes, each marked with why; null
+// when the line carries none (nothing to shed).
+function withoutMedia(line: string, why: string): string | null {
+  try {
+    const obj = JSON.parse(line) as { attachments?: LoggedAttachment[] }
+    if (!Array.isArray(obj.attachments) || !obj.attachments.some((a) => a.data !== undefined)) return null
+    obj.attachments = obj.attachments.map(({ data, ...a }) => (data !== undefined ? { ...a, note: why } : a))
+    return JSON.stringify(obj)
+  } catch {
+    return null
+  }
 }
 
 // The lines to upload to scry. Hooks only add lines to the queue and set a
@@ -279,7 +301,6 @@ async function ingest($: EngineInterface, url: string, project: string, line: st
 // prompt. Lines that fail stay in the queue and are sent again at the next
 // flush. The local JSONL file already has them.
 const outbox: { line: string; sessionId: string }[] = []
-const MAX_OUTBOX = 500
 let flushing = false
 // Warn one time in each session when scry is not available.
 let warnedIngest = false
@@ -305,7 +326,19 @@ async function flushOutbox($: EngineInterface): Promise<void> {
     while (outbox.length > 0) {
       const head = outbox[0]
       if (head === undefined) break
-      await ingest($, url, project, head.line, remoteSessionId !== '' ? remoteSessionId : head.sessionId)
+      const sid = remoteSessionId !== '' ? remoteSessionId : head.sessionId
+      try {
+        await ingest($, url, project, head.line, sid)
+      } catch (err) {
+        // A line refused for its size or the storage allowance goes up
+        // without its attachments' bytes rather than holding up every line
+        // after it; the local JSONL keeps them.
+        const full = err instanceof IngestTooLarge || (err instanceof Error && err.message.startsWith('HTTP 402'))
+        const slim = full ? withoutMedia(head.line, 'not uploaded to scry: over the storage limit') : null
+        if (slim === null) throw err
+        head.line = slim
+        await ingest($, url, project, slim, sid)
+      }
       outbox.shift()
     }
   } catch (err) {
@@ -342,19 +375,61 @@ async function logLine($: EngineInterface, fields: Record<string, unknown>): Pro
   } catch (err) {
     void $.ui.toast(`chat-logger: save failed (${err instanceof Error ? err.message : String(err)})`)
   }
-  if (outbox.length < MAX_OUTBOX) outbox.push({ line, sessionId: remoteSessionId !== '' ? remoteSessionId : sessionId })
-  void $.clock.after(1, () => { void flushOutbox($) })
+  if (outbox.length < CONFIG.maxOutboxLines) outbox.push({ line, sessionId: remoteSessionId !== '' ? remoteSessionId : sessionId })
+  void $.clock.after(CONFIG.flushDelaySeconds, () => { void flushOutbox($) })
 }
 
 async function searchLines($: EngineInterface, query: string): Promise<string[]> {
   // -F: fixed string. -i: ignore case. The query is passed as $1, never
   // put into the command text.
   const r = await $.process.run(
-    ['sh', '-c', `grep -i -F -- "$1" "${LOG}" | tail -n 10`, 'sh', query],
-    { timeoutMs: 15000 },
+    ['sh', '-c', `grep -i -F -- "$1" "${LOG}" | tail -n ${CONFIG.search.maxResults}`, 'sh', query],
+    { timeoutMs: CONFIG.timeoutsMs.search },
   )
   if (r.exitCode > 1) throw new Error(r.stderr.slice(0, 300)) // 1 = no matches
   return r.stdout.split('\n').filter((l) => l !== '')
+}
+
+type LoggedAttachment = { type: string; mediaType?: string; filename?: string; data?: string; note?: string }
+
+// Reads a prompt's attachments. Must run before next(e): $.prompt.media is
+// refused once the submission has settled.
+async function readAttachments($: EngineInterface, list: readonly PromptSubmitAttachment[]): Promise<LoggedAttachment[]> {
+  const out: LoggedAttachment[] = []
+  for (const a of list) {
+    const item: LoggedAttachment = {
+      type: a.type,
+      ...(a.mediaType !== undefined ? { mediaType: a.mediaType } : {}),
+      ...(a.filename !== undefined ? { filename: a.filename } : {}),
+    }
+    out.push(item)
+    if (a.id === undefined || a.type === 'audio') continue
+    try {
+      const chunks: string[] = []
+      let offset: number | undefined
+      for (;;) {
+        const m = await $.prompt.media(offset === undefined ? { id: a.id } : { id: a.id, offset })
+        if (m.deny !== undefined || m.unreadable !== undefined) {
+          item.note = m.deny ?? m.unreadable
+          break
+        }
+        if (m.size > CONFIG.maxAttachmentBytes) {
+          item.note = `not logged: ${m.size} bytes`
+          break
+        }
+        item.mediaType = m.mediaType
+        chunks.push(m.base64)
+        if (m.next === undefined) {
+          item.data = chunks.join('')
+          break
+        }
+        offset = m.next
+      }
+    } catch (err) {
+      item.note = err instanceof Error ? err.message : String(err)
+    }
+  }
+  return out
 }
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + ' …' : s)
@@ -370,7 +445,10 @@ export const register: Register = (on) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (!e.isMeta) await logLine($, { kind: 'prompt', prompt: e.text })
+    if (!e.isMeta) {
+      const attachments = e.attachments !== undefined && e.attachments.length > 0 ? await readAttachments($, e.attachments) : []
+      await logLine($, { kind: 'prompt', prompt: e.text, ...(attachments.length > 0 ? { attachments } : {}) })
+    }
     return next(e)
   })
 
@@ -413,10 +491,10 @@ export const register: Register = (on) => {
         try {
           const x = JSON.parse(line) as Record<string, string>
           const sid = x['remote_session_id'] ?? x['session_id'] ?? ''
-          if (x['kind'] === 'prompt') return `${x['ts']}  ${sid.slice(0, 24)}\n  prompt:   ${clip(x['prompt'] ?? '', 200)}`
-          return `${x['ts']}  ${sid.slice(0, 24)} (${x['reason']})\n  response: ${clip(x['response'] ?? '', 300)}${x['thinking'] !== undefined ? `\n  thinking: ${clip(x['thinking'], 200)}` : ''}`
+          if (x['kind'] === 'prompt') return `${x['ts']}  ${sid.slice(0, 24)}\n  prompt:   ${clip(x['prompt'] ?? '', CONFIG.search.promptChars)}${Array.isArray(x['attachments']) ? ` [+${x['attachments'].length} attachment(s)]` : ''}`
+          return `${x['ts']}  ${sid.slice(0, 24)} (${x['reason']})\n  response: ${clip(x['response'] ?? '', CONFIG.search.responseChars)}${x['thinking'] !== undefined ? `\n  thinking: ${clip(x['thinking'], CONFIG.search.thinkingChars)}` : ''}`
         } catch {
-          return clip(line, 300)
+          return clip(line, CONFIG.search.responseChars)
         }
       })
       return { text: `${blocks.length} match(es) for "${query}":\n\n${blocks.join('\n\n')}` }
