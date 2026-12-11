@@ -1,7 +1,7 @@
 // Smart (natural-language) search: the query parser, and ranking sessions
 // by topic and time over fixture sessions in both transcript formats.
-// With the bundled model (npm run fetch-model) it checks meaning-based
-// matches too; without it, the word and time parts.
+// With the model (npm run fetch-model) it also checks meaning-based
+// matches. Without it, it checks the word and time parts.
 process.env.TZ = 'America/Los_Angeles';
 const assert = require('assert');
 const fs = require('fs');
@@ -149,6 +149,9 @@ async function rankingTests() {
     [at(11, 10, 2, 10), 'Look for the zeppelin counter reset code', 'Found it in lib/sync.js.'],
   ]);
 
+  // A word only in a tool result: normal transcript mode (chat) does not match it.
+  fs.appendFileSync(f.syncCrash, JSON.stringify({ type: 'user', timestamp: at(11, 10, 3, 0), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'quokka' }] } }) + '\n');
+
   const words = new SearchIndex({ file: null, dirs: [data, local] });
   await words.update();
   const useModel = modelAvailable();
@@ -178,6 +181,12 @@ async function rankingTests() {
   assert.strictEqual(r[0], f.darkTheme, `time only: ${r}`);
   r = await top('zeppelin');
   assert.strictEqual(r[0], f.syncCrash, `subagent hit → parent session: ${r}`);
+  r = await top('quokka');
+  assert.strictEqual(r[0], f.syncCrash, `tool result word: ${r}`);
+  r = await top('quokka', { chat: true });
+  assert.ok(!r.includes(f.syncCrash), `chat only skips tool results: ${r}`);
+  r = await top('zeppelin', { chat: true });
+  assert.strictEqual(r[0], f.syncCrash, `chat words still match: ${r}`);
   r = await top('kubernetes', { dirs: [path.join(data, 'work')] });
   assert.ok(!r.includes(f.k8s), 'scoped to a project');
 
@@ -246,13 +255,13 @@ async function rankingTests() {
 // data folder it is ready (or indexing) at start. The download itself needs
 // the network and is not run here.
 async function setupTests() {
-  const { createIngestServer } = require('../lib/core');
+  const { createLocalServer } = require('../lib/core');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scry-setup-'));
   const data = path.join(tmp, 'sessions');
   loggerSession(path.join(data, 'work', 'stripe.jsonl'), [[at(12, 2, 15), 'Hook up Stripe Checkout for storage subscriptions', 'Done.']]);
   const modelDir = path.join(tmp, 'app', 'models', 'bge-small-en-v1.5');
   let client = new IndexClient({ file: path.join(tmp, 'w.json'), semanticFile: path.join(tmp, 's.json'), modelDir, dirs: [data] });
-  const server = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html'), index: client });
+  const server = await createLocalServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html'), index: client });
   const base = `http://127.0.0.1:${server.address().port}`;
   const status = () => fetch(`${base}/smart/status`).then((r) => r.json());
   await client.update();
@@ -303,7 +312,7 @@ async function setupTests() {
     client.stop();
   }
   // Without a smart index the status route answers 503.
-  const plain = await createIngestServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html') });
+  const plain = await createLocalServer({ dataDir: data, port: 0, uiFile: path.join(__dirname, '..', 'public', 'app.html') });
   assert.strictEqual((await fetch(`http://127.0.0.1:${plain.address().port}/smart/status`)).status, 503);
   plain.close();
   fs.rmSync(tmp, { recursive: true, force: true });

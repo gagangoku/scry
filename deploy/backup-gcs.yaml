@@ -1,9 +1,10 @@
-# Copies scry.db to GCS every 6 hours. The copy is made next to the server:
-# the pod is scheduled onto the scry pod's node (the volume is
-# ReadWriteOnce: one node, any number of pods on it), the scry image makes a
-# consistent copy of the live database (VACUUM INTO, then an integrity
-# check), and the Cloud SDK uploads it, gzipped, as
-# gs://<bucket>/scry-db/scry-<UTC time>.db.gz.
+# Copies scry.db to GCS every 6 hours:
+#   - The pod runs on the same node as the scry pod. (The volume is
+#     ReadWriteOnce: one node, but many pods on that node.)
+#   - The scry image makes a consistent copy of the database while it is in
+#     use (VACUUM INTO, then an integrity check).
+#   - The Cloud SDK uploads the gzipped copy as
+#     gs://<bucket>/scry-db/scry-<UTC time>.db.gz.
 kind: CronJob
 apiVersion: batch/v1
 metadata:

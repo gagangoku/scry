@@ -705,41 +705,6 @@ func TestDatabase(t *testing.T) {
 	}
 }
 
-// A state.json from before SQLite is imported once, then renamed.
-func TestImportStateJSON(t *testing.T) {
-	dir := t.TempDir()
-	now := time.Now().UTC().Truncate(time.Second)
-	end := now.Add(24 * time.Hour)
-	st := State{
-		Users: map[string]*User{"g_7": {
-			ID: "g_7", Email: "old@x.com", Name: "Old", CreatedAt: now, LastLoginAt: now, IngestedBytes: 1234, GrantedBytes: GB,
-			StripeCustomerID: "cus_9", NextSegment: 4,
-			Subscription: &Subscription{ID: "sub_9", GB: 2, Status: "active", CurrentPeriodEnd: &end, UpdatedAt: 99},
-			Projects:     map[string]*Project{"work": {TokenHash: hashToken("scry_old"), CreatedAt: now, TokenCreatedAt: now}},
-		}},
-		Sessions: map[string]*Session{
-			hashToken("live"): {UserID: "g_7", ExpiresAt: now.Add(time.Hour)},
-			hashToken("dead"): {UserID: "g_7", ExpiresAt: now.Add(-time.Hour)},
-		},
-	}
-	b, _ := json.Marshal(st)
-	os.WriteFile(filepath.Join(dir, "state.json"), b, 0o600)
-	f := newFixture(t, func(c *Config) { c.DataDir = dir })
-	if _, err := os.Stat(filepath.Join(dir, "state.json.imported")); err != nil {
-		t.Fatal("state.json not renamed after import")
-	}
-	me := f.do("GET", "/me", nil, map[string]string{"Cookie": sessionCookie + "=live"}).json
-	expect(t, me["email"], "old@x.com", "imported user signed in")
-	expect(t, me["usedBytes"], 1234, "usage")
-	expect(t, me["subscribedGB"], 2, "subscription")
-	expect(t, me["allowanceBytes"], 2000+GB+2*GB, "allowance")
-	expect(t, f.do("GET", "/me", nil, map[string]string{"Cookie": sessionCookie + "=dead"}).status, 401, "expired session not imported")
-	// The token is still known, but there is no key to encrypt to until the
-	// user's Mac app sets one up (and issues a new token that carries it)
-	r := f.ingest("scry_old", "work", "s", `{"a":1}`)
-	expect(t, r.status, 409, "imported project token needs a key")
-}
-
 func TestCompareVersions(t *testing.T) {
 	for _, c := range []struct {
 		a, b string

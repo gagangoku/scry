@@ -1,156 +1,157 @@
 # scry
 
-Scry records Claude Code sessions and makes them searchable on your Mac.
+Scry records Claude Code sessions and makes them searchable on your Mac. It
+also shows and searches the local sessions of OpenAI **Codex** and Google
+**Antigravity** (see [Agents](#agents)).
 
 ```
 Claude Code ──POST /ingest──▶ scry server ──sync──▶ Scry for Mac ──backup──▶ your Google Drive
- (plugin)                    (Go, holds only      (local files,
+ (plugin)                    (Go, keeps only      (local files,
                               unsynced data)       index, search)
 ```
 
-- **The server** ([`server/`](server/), Go, no dependencies) signs people in
-  with Google, issues per-project ingest tokens, meters storage, takes
-  payments, and holds each user's new session lines only until their Mac has
-  them (at most 50 MB per user), then deletes them. It has no search and no
-  session views.
-- **The Mac app** (Electron) signs in with the same Google account, syncs
-  continuously in the background into `~/.jsonl-sessions/`, indexes what
-  arrives, and is where sessions are read and searched. It backs up to the
-  user's own Google Drive on a schedule, like WhatsApp.
+- **The server** ([`server/`](server/), Go) signs users in with Google, makes
+  an ingest token for each project, counts storage and takes payments. It
+  keeps the new session lines of each user only until the user's Mac has
+  them (at most 50 MB for each user). Then it deletes them. It cannot search
+  or show sessions.
+- **The Mac app** (Electron) signs in with the same Google account. It syncs
+  in the background into `~/.jsonl-sessions/` and indexes the new lines. You
+  read and search sessions in the Mac app. It backs up to your own Google
+  Drive on a schedule.
 - **The plugin** ([`claude-chat-logger/`](claude-chat-logger/)) sends each
-  prompt and turn from Claude Code to the server, encrypted.
+  prompt and response from Claude Code to the server, encrypted.
 
-Everything is **end-to-end encrypted** (below): the server stores and
-forwards ciphertext only, and neither it nor its admins can read a session.
+All data is **end-to-end encrypted** (see below). The server keeps and
+sends only encrypted data. The server and its admins cannot read a session.
 
 ## End-to-end encryption
 
-The scheme is in [`lib/e2e.js`](lib/e2e.js) (Mac app; the plugin's copy is in
-[`register.ts`](claude-chat-logger/hooks/register.ts), the server's checks in
-[`server/crypto.go`](server/crypto.go)).
+The scheme is in [`lib/e2e.js`](lib/e2e.js) (Mac app). The plugin has a copy
+in [`register.ts`](claude-chat-logger/hooks/register.ts). The server checks
+are in [`server/crypto.go`](server/crypto.go).
 
-- **Account key.** On the first sign-in, the Mac app makes a P-256 key pair
+- **Account key.** At the first sign-in, the Mac app makes a P-256 key pair
   and a **recovery code** (160 random bits, shown as
   `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`). It uploads the public key and
-  the *escrow*: the private key encrypted (AES-256-GCM, key from HKDF of
-  the code) with the recovery code. The server cannot open the escrow. The
-  private key is kept on the Mac in `e2e-keys.json` (in
-  `~/Library/Application Support/Scry/`, encrypted with the Keychain), per
-  account, so it survives signing out and in, and app updates.
-- **Tokens carry the public key**: `scry_<secret>.<public key>`. The plugin
-  sends only the secret as `Authorization: Bearer` (the server keeps its
-  SHA-256) and encrypts to the public key. The app checks that every token
-  the server issues carries the account's own key, so a server cannot slip
-  in a key of its own.
-- **Every line is encrypted before it leaves Claude Code**: a fresh P-256
-  key per line, ECDH with the account key, HKDF-SHA256, AES-256-GCM, with the
-  project and session as associated data (a line moved to another session
-  does not decrypt). The envelope is `{"v":1,"kid","epk","iv","ct"}`.
-  `/ingest` refuses plaintext (`400`) and lines for a key the account no
-  longer uses (`409`).
-- **The Mac decrypts as it syncs**, so `~/.jsonl-sessions/` stays plaintext
-  on the Mac and search works as before. Without the key, the app syncs
-  nothing (and acks nothing): sessions wait, encrypted, on the server.
-- **Drive backups are encrypted** with the account key (1 MiB authenticated
-  chunks; truncation or tampering fails) and carry the escrow, so the backup
-  plus the recovery code is everything needed.
-- **What the server can see**: the account (Google id, email, name),
-  project names, session ids, the number and size of lines, and when they
-  arrived; that is what metering and `/analytics` use. Sizes are metered as
-  the plaintext's size (the envelope's ciphertext minus the 16-byte tag), so
-  encryption costs the user nothing.
-- **Not covered**: the plugin's local `~/.claude/chat-log.jsonl` in the
-  Claude environment, and the session files on the Mac, are plaintext (the
-  user's own machines). A malicious app or plugin *build* could exfiltrate;
-  that is the trust anyone places in the software they install.
+  the *escrow*: the private key, encrypted with the recovery code
+  (AES-256-GCM, with a key from HKDF of the code). The server cannot open the
+  escrow. The Mac keeps the private key in `e2e-keys.json` (in
+  `~/Library/Application Support/Scry/`, encrypted with the Keychain), one
+  entry for each account. Thus the key stays after sign-out, sign-in and app
+  updates.
+- **Tokens contain the public key**: `scry_<secret>.<public key>`. The
+  plugin sends only the secret, as `Authorization: Bearer`. The server keeps
+  only its SHA-256. The plugin encrypts to the public key. The app checks
+  that each token from the server has the account's own key. Thus a server
+  cannot put its own key in a token.
+- **Each line is encrypted before it leaves Claude Code**: a new P-256 key
+  for each line, ECDH with the account key, HKDF-SHA256 and AES-256-GCM. The
+  project and session are the associated data, so a line that is moved to a
+  different session does not decrypt. The envelope is
+  `{"v":1,"kid","epk","iv","ct"}`. `/ingest` refuses plain text (`400`) and
+  lines for a key that the account does not use any more (`409`).
+- **The Mac decrypts the lines when it syncs**, so the files in
+  `~/.jsonl-sessions/` are plain text on the Mac and search works on them.
+  Without the key, the app does not sync and does not ack. The sessions stay
+  encrypted on the server.
+- **Drive backups are encrypted** with the account key, in authenticated
+  chunks of 1 MiB. A backup that is cut short or changed does not decrypt.
+  Each backup contains the escrow, so the backup and the recovery code are
+  sufficient to get the data back.
+- **What the server can see**: the account (Google id, email, name), project
+  names, session ids, the number and size of lines, and when they arrived.
+  Usage and `/analytics` use this data. Usage counts the plain-text size
+  (the ciphertext size minus the 16-byte tag), so encryption does not cost
+  the user more.
+- **Not encrypted**: the local log of the plugin
+  (`~/.claude/chat-log.jsonl`) in the Claude environment, and the session
+  files on the Mac. These are on the user's own computers. A bad build of
+  the app or plugin could send data to a different place. You must trust the
+  software that you install.
 
-### Keeping the recovery code in Google Drive (opt-in)
+The server refuses Mac apps below **1.1.0** (`e2eMinAppVersion`), whatever
+LaunchDarkly says, because older apps cannot decrypt.
 
-When the code is shown, **Also keep it in my Google Drive** (off by
-default; later, **Account → Keep in Google Drive…**, which asks for the
-code) saves it as `scry-recovery-code.json` in the same hidden app folder as
-the backup. A new Mac then unlocks by signing in alone: it finds the code,
-opens the escrow, and restores the backup. New recovery codes and starting
-over update the Drive copy; **Remove from Google Drive** deletes it. A copy
-for a key the account no longer uses is ignored.
+### Keep the recovery code in Google Drive (optional)
 
-The trade: the scry server still cannot read anything (it never has Drive
-access), but anyone who gets into the user's Google account can, since the
-backup and the code are then side by side. Without it, a stolen Google
-account gets only an encrypted backup.
+When the app shows the code, you can select **Also keep it in my Google
+Drive**. This is off by default. You can also turn it on later in **Account →
+Keep in Google Drive…** (the app asks for the code). The app then saves the
+code as `scry-recovery-code.json` in the same hidden app folder as the
+backup. A new Mac then gets the key when you sign in: it finds the code,
+opens the escrow and restores the backup. A new recovery code, or a new key,
+also changes the Drive copy. **Remove from Google Drive** deletes it. The app
+ignores a copy for a key that the account does not use.
 
-### Recovering after the app (or the Mac) is gone
+The risk: the scry server still cannot read anything, because it has no
+access to Drive. But a person who gets into your Google account can read
+your sessions, because the backup and the code are in the same place.
+Without this setting, a person with your Google account gets only an
+encrypted backup.
 
-What the user needs: **the same Google account** and **the recovery code**
-(or only the Google account, with the code kept in Drive: sign in and the
-app unlocks and restores by itself).
+### Recover after you lose the app or the Mac
+
+You need **the same Google account** and **the recovery code**. If you keep
+the code in Drive, you need only the Google account: sign in, and the app
+gets the key and restores the backup.
 
 1. Install Scry (the DMG from usescry.com) and **Sign in** with the same
    Google account.
-2. The app finds the account's key on the server but not on this Mac and
-   asks for the **recovery code**. Enter it (case, spaces and dashes do not
-   matter; `O`/`0` and `I`/`L`/`1` are interchangeable).
-3. Done: the app unlocks the key, **restores the Google Drive backup**
-   (merging, nothing local is overwritten with older data), and syncs the
-   sessions that waited on the server meanwhile. Project tokens keep
-   working: the Claude environments need no change.
+2. The app finds the account key on the server but not on this Mac. It asks
+   for the **recovery code**. Type it. Case, spaces and dashes are not
+   important, and `O`/`0` and `I`/`L`/`1` are the same.
+3. The app gets the key, **restores the Google Drive backup** (it merges the
+   backup and does not replace local data with older data), and syncs the
+   sessions that are on the server. Project tokens continue to work, so you
+   do not change the Claude environments.
 
 Notes:
 
-- Moving `Scry.app` to the Trash does not remove
-  `~/Library/Application Support/Scry/`, so reinstalling on the same Mac
-  usually finds the key and needs no code at all.
-- Any Mac still signed in can show a new code: **Account → New recovery
-  code** (the old code stops working; the key, tokens and data stay).
-- **Recovery code lost and no Mac with the key left**: nothing encrypted can
-  be read again, by the user or by scry. **I lost it → Start over** makes a
-  new key (and code); the old Drive backup and anything waiting on the
-  server stay unreadable (lines that fail to decrypt are kept in
-  `~/.jsonl-sessions/.undecryptable/`), and every project needs a new token
-  in its Claude environments. A backup made before starting over still opens
-  with the old code if it turns up (Restore asks for it).
-
-### Rolling it out
-
-The server refuses apps below **1.1.0** (`e2eMinAppVersion`; whatever
-LaunchDarkly says), since older apps cannot decrypt, and refuses plaintext
-ingest. So, in order:
-
-1. Build and publish the Mac app (1.1.x) with **Build macOS app**.
-2. Deploy the server. Older apps show *Update required*.
-3. Users update, sign in (the app sets up the key and shows the recovery
-   code), and replace each project's token (**Token** → new token) in their
-   Claude environments; the new plugin (from `/plugin`, re-run the setup
-   script) encrypts. Old tokens get `409` until replaced; old plugins get
-   `400`. Lines already in the spool from before stay readable (plaintext
-   lines are written as they are), and the first new backup replaces the old
-   plaintext one in Drive.
+- When you move `Scry.app` to the Trash, macOS does not remove
+  `~/Library/Application Support/Scry/`. Thus, if you install the app again
+  on the same Mac, it usually finds the key and does not ask for the code.
+- A Mac that is still signed in can show a new code: **Account → New
+  recovery code**. The old code stops working. The key, tokens and data do
+  not change.
+- **If you lost the recovery code and no Mac has the key**: nobody can read
+  the encrypted data again, not you and not scry. **I lost it → Start over**
+  makes a new key and code. The old Drive backup and the lines on the server
+  cannot be read. (Lines that do not decrypt go to
+  `~/.jsonl-sessions/.undecryptable/`.) Each project needs a new token in its
+  Claude environments. If you find the old code, a backup from before you
+  started over still opens with it (Restore asks for it).
 
 ## Pricing
 
 | | |
 |---|---|
 | First 20 MB of synced sessions | Free |
-| Beyond that | $10 per GB per month |
+| More than 20 MB | $10 for each GB each month |
 
-What is metered is every session line accepted by the server, counted when it
-arrives (it then lives on the Mac and in the Drive backup, not on the
-server); the total only grows, like an archive. A user's allowance is the free
-20 MB, plus the GB of their subscription while it is `active`, `trialing` or
-`past_due` (Stripe retrying the card), plus any storage an admin granted. At
-the limit, `/ingest` answers `402` and writes nothing; the plugin keeps the
-lines queued and they go through once storage is added. If a subscription
-ends, nothing synced is lost (it is on the Mac), but new sessions are refused
-past the free allowance.
+Usage counts each session line that the server accepts, when it arrives.
+(After sync, the line is on the Mac and in the Drive backup, not on the
+server.) The total only increases, like an archive. The allowance of a user
+is:
 
-The subscription is one Stripe subscription per user on a recurring
-`STRIPE_PRICE_GB` ($10 per unit per month), with the quantity as the number of
-GB. The first subscription goes through Stripe Checkout; changing the GB, from
-the app or the web account page, updates it in place with proration; it
-cannot go below what is already synced. Cancelling, cards and invoices are in
-the Stripe Billing Portal. `SCRY_FREE_MB` (20), `SCRY_SPOOL_MB` (50) and
-`SCRY_PRICE_PER_GB_MONTH_USD` (10, what the UI shows; Stripe charges the price)
-set the numbers.
+- the free 20 MB,
+- plus the GB of the subscription while it is `active`, `trialing` or
+  `past_due` (Stripe tries the card again),
+- plus storage that an admin gave.
+
+At the limit, `/ingest` sends `402` and writes nothing. The plugin keeps the
+lines in its queue and sends them after the user adds storage. If a
+subscription ends, the user loses no synced data (it is on the Mac), but the
+server refuses new sessions above the free allowance.
+
+Each user has one Stripe subscription to a recurring `STRIPE_PRICE_GB` ($10
+for each unit each month). The quantity is the number of GB. The first
+subscription uses Stripe Checkout. A change of GB, from the app or the web
+account page, changes the subscription (prorated). The GB cannot be less
+than the data that is already synced. Cancellation, cards and invoices are
+in the Stripe Billing Portal. `SCRY_FREE_MB` (20), `SCRY_SPOOL_MB` (50) and
+`SCRY_PRICE_PER_GB_MONTH_USD` (10, the price that the pages show; Stripe
+charges its own price) set the numbers.
 
 ## Server
 
@@ -158,111 +159,121 @@ set the numbers.
 cd server && go run .   # or see "Run it all locally" below
 ```
 
-Configured by environment:
+Environment variables:
 
 | Variable | |
 |---|---|
-| `SCRY_GOOGLE_CLIENT_ID` | OAuth client (*Web application*) of the `/app` page. Required. |
-| `SCRY_GOOGLE_DESKTOP_CLIENT_ID` | OAuth client (*Desktop app*) of the Mac app; its ID tokens are accepted too. |
-| `SCRY_ADMIN_EMAILS` | `,`-separated Google emails: unmetered, see every user's usage, can add storage by hand. |
-| `SCRY_PUBLIC_URL` | e.g. `https://usescry.com`: Secure cookies, Stripe return URLs. |
+| `SCRY_GOOGLE_CLIENT_ID` | The OAuth client (*Web application*) of the `/app` page. Necessary. |
+| `SCRY_GOOGLE_DESKTOP_CLIENT_ID` | The OAuth client (*Desktop app*) of the Mac app. The server also accepts its ID tokens. |
+| `SCRY_ADMIN_EMAILS` | Admin Google emails, separated by `,`. Admins have no usage limit, see the usage of all users and can give storage. |
+| `SCRY_PUBLIC_URL` | For example `https://usescry.com`. For Secure cookies and Stripe return URLs. |
 | `SCRY_DATA_DIR` | `scry.db` and the spool (`/data`). |
 | `SCRY_PUBLIC_DIR`, `SCRY_PLUGIN_DIR` | `public/` and `claude-chat-logger/` (set in the Docker image). |
-| `LAUNCHDARKLY_SDK_KEY` | Server-side SDK key; the minimum Mac app version is the string flag `scry-mac-min-version`. |
-| `SCRY_MAC_LATEST_URL` | `latest.json` of the newest Mac build (default: the `mac-latest` release, written by the build workflow). |
-| `SCRY_MAC_MIN_VERSION`, `SCRY_MAC_LATEST_VERSION` | Overrides of both, for local development (no LaunchDarkly or release needed). |
-| `STRIPE_SECRET_KEY`, `STRIPE_PRICE_GB`, `STRIPE_WEBHOOK_SECRET` | Payments. `STRIPE_PRICE_GB` is a recurring monthly $10 price (per unit = per GB); the webhook is `<public url>/billing/webhook` with `checkout.session.completed` and `customer.subscription.created`, `.updated` and `.deleted`. |
-| `PORT`, `HOST` | `9999`; no `HOST` listens on every interface, IPv4 and IPv6 |
+| `LAUNCHDARKLY_SDK_KEY` | Server-side SDK key. The minimum Mac app version is the string flag `scry-mac-min-version`. |
+| `SCRY_MAC_LATEST_URL` | `latest.json` of the newest Mac build (default: the `mac-latest` release, which the build workflow writes). |
+| `SCRY_MAC_MIN_VERSION`, `SCRY_MAC_LATEST_VERSION` | Override both, for local development (no LaunchDarkly or release necessary). |
+| `STRIPE_SECRET_KEY`, `STRIPE_PRICE_GB`, `STRIPE_WEBHOOK_SECRET` | Payments. `STRIPE_PRICE_GB` is a recurring monthly price of $10 (one unit is one GB). The webhook is `<public url>/billing/webhook`, with `checkout.session.completed` and `customer.subscription.created`, `.updated` and `.deleted`. |
+| `PORT`, `HOST` | `9999`. Without `HOST`, the server listens on all interfaces, IPv4 and IPv6. |
 
-### Where data lives
+The server uses these Go modules: `modernc.org/sqlite` (pure Go, so the
+binary is static), `goldmark` for the blog, and the LaunchDarkly SDK.
+
+### Where the data is
 
 Users, projects, subscriptions and sign-in sessions are in SQLite,
-`<SCRY_DATA_DIR>/scry.db` (WAL mode, `synchronous=FULL`; the pure-Go
-`modernc.org/sqlite`, so the binary stays static). Tables:
+`<SCRY_DATA_DIR>/scry.db` (WAL mode, `synchronous=FULL`). Tables:
 
 - `users`: id (`g_<Google id>`), email, name, picture, sign-up and last
-  sign-in times, metered `ingested_bytes`, admin `granted_bytes`, the Stripe
-  customer id and the subscription (`sub_id`, `sub_gb`, `sub_status`,
-  `sub_period_end`, `sub_cancel_at_end`), and sync bookkeeping.
-- `projects`: per user, with the SHA-256 of the ingest token.
+  sign-in times, usage (`ingested_bytes`), admin storage (`granted_bytes`),
+  the Stripe customer id, the subscription (`sub_id`, `sub_gb`,
+  `sub_status`, `sub_period_end`, `sub_cancel_at_end`), and sync data.
+- `projects`: the projects of each user, with the SHA-256 of the ingest
+  token.
 - `sessions`: the SHA-256 of each browser cookie and Mac device token, its
   user, expiry and device name.
-- `user_keys`: per user, the end-to-end encryption public key, its id, and
-  the escrow (the private key locked with the recovery code, unreadable to
-  the server).
+- `user_keys`: for each user, the end-to-end encryption public key, its id,
+  and the escrow (the private key, locked with the recovery code; the server
+  cannot read it).
+- `project_sessions`, `usage_daily`: analytics (only session ids and counts).
 
-The server keeps all rows in memory too and writes through on every change;
-usage counters (ingested bytes, last sync) are written in batches every 2
-seconds and on shutdown. No token is stored in the clear, and no payment
-details at all: cards, invoices and payments are in Stripe. Session data is
-never in the database: it is the spool, `<SCRY_DATA_DIR>/spool/<user>/`.
-A `state.json` from earlier versions is imported on first start and renamed
-`state.json.imported`.
+The server also keeps all rows in memory, and writes each change
+immediately. Usage counters (ingested bytes, last sync) are written together
+every 2 seconds and at shutdown. No token is stored as plain text, and the
+server keeps no payment details: cards, invoices and payments are in Stripe.
+Session lines are not in the database. They are in the spool,
+`<SCRY_DATA_DIR>/spool/<user>/`.
 
-`scry-server backup <scry.db> <copy.db>` writes a consistent copy of the live
-database (`VACUUM INTO`, then an integrity check). In Kubernetes the
-`scry-db-backup` CronJob runs it every 6 hours and uploads the copy to Google
-Cloud Storage (`deploy/backup-gcs.yaml`); the header of
-`deploy/hetzner.yaml` has the bucket, service account and restore steps.
+`scry-server backup <scry.db> <copy.db>` writes a consistent copy of the
+database while it is in use (`VACUUM INTO`, then an integrity check). In
+Kubernetes, the `scry-db-backup` CronJob runs it every 6 hours and uploads
+the copy to Google Cloud Storage (`deploy/backup-gcs.yaml`). The header of
+`deploy/hetzner.yaml` tells how to set up the bucket and service account,
+and how to restore.
 
 ### Routes
 
-- `GET /` landing page, `GET /app` account page (sign-in, storage and buying
-  it, projects and tokens, sync status, admin users), `GET /plugin`,
-  `GET /healthz`, `GET /version`, favicons: public.
-- `GET /blog` lists the posts, `GET /blog/<slug>` renders
-  `public/blog/<slug>.md` (front matter `title`, `description`, `date`) into
-  `public/blog/layout.html`, and `GET /blog/img/<name>` serves its images
-  from `public/blog/img/`. To add a post, add a markdown file: no code changes.
-- `GET /auth/config`; `POST /auth/google {credential, device?}`: verifies a
-  Google ID token (RS256 against Google's keys, audience, issuer, expiry,
-  verified email). A browser gets a 30-day `HttpOnly` `SameSite=Lax` cookie;
-  with `device` (the Mac app) the answer carries a one-year device token for
+- `GET /` landing page, `GET /app` account page (sign-in, storage, projects
+  and tokens, sync status, admin users), `GET /plugin`, `GET /healthz`,
+  `GET /version`, favicons. No sign-in is necessary.
+- `GET /blog` lists the posts. `GET /blog/<slug>` renders
+  `public/blog/<slug>.md` (front matter `title`, `description`, `date`) in
+  `public/blog/layout.html`. `GET /blog/img/<name>` sends images from
+  `public/blog/img/`. To add a post, add a markdown file. You do not change
+  code.
+- `GET /auth/config`. `POST /auth/google {credential, device?}` checks a
+  Google ID token (RS256 with the Google keys, audience, issuer, expiry,
+  verified email). A browser gets a 30-day `HttpOnly` `SameSite=Lax` cookie.
+  With `device` (the Mac app), the response has a one-year device token for
   `Authorization: Bearer scryd_...`. `POST /auth/logout`.
-- `GET /me`: usage, allowance, subscription, bytes waiting on the server,
-  last sync.
-- `GET /projects`: the user's projects. `POST /projects {name}` and
-  `POST /projects/token {name}` create a project and rotate its token, **from
-  the Mac app only** (its device token; a browser gets `403`), once the
-  account has a key (`409` before). Projects are per user (two users can
-  both have `work`); a token (`scry_<secret>.<public key>`) is shown once.
-- `POST /projects/delete {name}` (also Mac app only) deletes a project: its
-  token stops working at once, its lines still waiting in the spool are
-  dropped (so they never reach the Mac), and its analytics go. Metered usage
-  is not refunded.
-- `GET /keys`: the account's public key, key id and escrow (`404` before
-  one is set up). `PUT /keys {pub, escrow, replace?}`, Mac app only: sets
-  it up, or stores a new escrow (new recovery code) for the same key; a
-  different key needs `replace: true` (`409` otherwise).
-- `GET /analytics[?days=30]`: per project, sessions, sessions active in the
-  last 7 days, lines, bytes and last activity, and per-day lines and bytes.
-  The web account page shows them as tiles, a 30-day chart and a table.
-  Only session ids and counts are kept (`project_sessions`, `usage_daily`),
-  never session content.
+- `GET /me`: usage, allowance, subscription, bytes on the server that are
+  not synced, last sync.
+- `GET /projects`: the projects of the user. `POST /projects {name}` makes a
+  project and `POST /projects/token {name}` makes a new token. **Only the Mac
+  app** can do this (with its device token; a browser gets `403`), and only
+  after the account has a key (`409` before). Project names are for each
+  user (two users can each have `work`). The server shows a token
+  (`scry_<secret>.<public key>`) one time.
+- `POST /projects/delete {name}` (also only the Mac app) deletes a project.
+  Its token stops working immediately. Its lines in the spool are deleted,
+  so they never get to the Mac. Its analytics are deleted. Usage does not go
+  down.
+- `GET /keys`: the public key, key id and escrow of the account (`404`
+  before the Mac app sets up a key). `PUT /keys {pub, escrow, replace?}`,
+  only from the Mac app: sets up the key, or keeps a new escrow (new
+  recovery code) for the same key. A different key needs `replace: true`
+  (`409` if not).
+- `GET /analytics[?days=30]`: for each project: sessions, sessions active in
+  the last 7 days, lines, bytes and last activity, and lines and bytes for
+  each day. The web account page shows them as tiles, a 30-day chart and a
+  table.
 - `POST /ingest` with `Authorization: Bearer <project token>` (the secret
-  before the dot is enough): JSONL lines, each an encrypted envelope for the
-  account's key (`400` for plaintext, `409` for another key). The project
-  (`X-Project`) must be the token's (400/403); the session is
-  `X-Session-Id`, else `default`. All or nothing; `402` over the allowance,
-  `507` when 50 MB are already waiting for the user's Mac.
-- Sync, for the Mac app: `POST /sync/pull?wait=25` seals what has arrived and
-  lists waiting segments, holding the request until something arrives (long
-  poll); `GET /sync/segment?id=` returns one as JSONL records
-  `{"project","session","line"}` (`line` is the envelope as sent);
-  `POST /sync/ack {ids}` deletes them from the server.
-- `POST /billing/storage {gb}`: without a subscription, answers `{url}` of
-  Stripe Checkout; with one, changes its quantity (prorated) and answers
-  `/me`. `POST /billing/portal` → `{url}` of the Billing Portal.
-  `POST /billing/webhook` mirrors the subscription onto the user: events are
-  applied as absolute state, and one older than what the user already has is
-  ignored (Stripe does not guarantee order).
-- `GET /admin/users`, `POST /admin/users/credit {email, gb}` (admins: grant
-  storage that does not expire, e.g. comps).
-- `GET /mac/version[?version=]` (public): the Mac app update policy (see
-  below); app requests below the minimum get `426`.
+  before the dot is sufficient): JSONL lines. Each line must be an encrypted
+  envelope for the account key (`400` for plain text, `409` for a different
+  key). The project comes from `X-Project`, or else from the `project` field
+  of the line. It must be the project of the token (`400` if there is none,
+  `403` if it is different). The session comes from `X-Session-Id`, or else
+  from the `sessionId` field, or else it is `default`. If one line is bad,
+  the server writes no lines. `402` when the user is over the allowance.
+  `507` when 50 MB are already on the server for the user's Mac.
+- Sync, for the Mac app: `POST /sync/pull?wait=25` seals the new lines and
+  lists the segments. It keeps the request open until lines arrive (long
+  poll). `GET /sync/segment?id=` returns one segment as JSONL records
+  `{"project","session","line"}` (`line` is the envelope as the plugin sent
+  it). `POST /sync/ack {ids}` deletes the segments from the server.
+- `POST /billing/storage {gb}`: without a subscription, returns the `{url}`
+  of Stripe Checkout. With a subscription, changes its quantity (prorated)
+  and returns `/me`. `POST /billing/portal` returns the `{url}` of the
+  Billing Portal. `POST /billing/webhook` copies the subscription to the
+  user. Each event sets the full state, and the server ignores an event that
+  is older than the data of the user (Stripe can send events in a different
+  order).
+- `GET /admin/users`, `POST /admin/users/credit {email, gb}` (admins: give
+  storage that does not expire).
+- `GET /mac/version[?version=]` (no sign-in): the update policy of the Mac
+  app (see below). App requests below the minimum get `426`.
 
-POST routes that use the cookie only accept `application/json`, so a
-cross-site form cannot drive them.
+POST routes that use the cookie accept only `application/json`. Thus a form
+on a different site cannot send them.
 
 ## Mac app
 
@@ -271,92 +282,97 @@ npm install
 npm start
 ```
 
-A checkout run this way reports its version to the scry server as `dev`
-(there is no `build-info.json`), so the server's minimum app version does
-not block it and no update is offered: its code is what is checked out,
-not an old release. Set `SCRY_APP_VERSION=1.0.0` (any version) to report
-that version instead, e.g. to try the update screens.
+A checkout that you run like this sends its version to the scry server as
+`dev`, because there is no `build-info.json`. Thus the minimum app version
+does not block it, and the app does not show updates. Set
+`SCRY_APP_VERSION=1.0.0` (any version) to send that version, for example to
+see the update screens.
 
-The window is a browser on the app's own local server
-(`http://127.0.0.1:9999/app`, localhost only), which serves the sessions
-viewer over `~/.jsonl-sessions/` and `~/.claude/projects/`.
+The window shows the local server of the app (`http://127.0.0.1:9999/app`,
+only on localhost). This server shows the sessions in `~/.jsonl-sessions/`
+and the local sessions of each agent (`~/.claude/projects/`, `~/.codex/`,
+`~/.gemini/antigravity/`; see [Agents](#agents)).
 
 - **Sign in** (header, **Sign in to sync**): Google OAuth for installed apps
   in the system browser, with a loopback redirect and PKCE
-  ([`lib/google-oauth.js`](lib/google-oauth.js)). One consent covers the scry
-  server (the ID token is exchanged for a device token) and Drive (scope
-  `drive.appdata`: only the app's own hidden folder). The device token and the
-  Google refresh token are encrypted with Electron `safeStorage` (Keychain) in
-  `~/Library/Application Support/Scry/account.json`. After sign-in the app
-  registers itself to open at login, hidden, so it keeps syncing.
-- **Sync** ([`lib/sync.js`](lib/sync.js)): a loop long-polls `/sync/pull`,
-  downloads each segment, decrypts and appends its lines to
-  `~/.jsonl-sessions/<project>/<session>.jsonl` (fsynced), records the segment
-  as applied, then acks it so the server deletes it. A segment applied but not
-  acked (the app quit in between) is skipped by id when it comes again, so
-  lines are never doubled. Errors back off from 5 s to 5 minutes. It keeps
-  running with the window closed (the app stays in the Dock).
-- **Search index** ([`lib/index.js`](lib/index.js)): which files contain which
-  words, kept in `search-index.json`. Updates are incremental (only bytes
-  appended since the last update are read), run after each sync, every minute
-  for `~/.claude/projects`, and before each search. Search stays a
-  substring match over lines; the index only narrows the files, and never
-  drops a file that could match.
+  ([`lib/google-oauth.js`](lib/google-oauth.js)). The user gives consent one
+  time, for the scry server (the app exchanges the ID token for a device
+  token) and for Drive (scope `drive.appdata`: only the hidden folder of the
+  app). The device token and the Google refresh token are encrypted with
+  Electron `safeStorage` (Keychain) in
+  `~/Library/Application Support/Scry/account.json`. After sign-in, the app
+  starts at login, hidden, so it continues to sync.
+- **Sync** ([`lib/sync.js`](lib/sync.js)): a loop calls `/sync/pull` (long
+  poll), downloads each segment, decrypts its lines and adds them to
+  `~/.jsonl-sessions/<project>/<session>.jsonl` (with fsync). Then it records
+  the segment as applied and acks it, so the server deletes it. If the app
+  stops after it applies a segment but before it acks it, the app skips that
+  segment by id when it comes again. Thus no line is added two times. After
+  an error, the loop waits 5 seconds, then longer each time, up to 5
+  minutes. Sync continues when the window is closed (the app stays in the
+  Dock).
+- **Search index** ([`lib/index.js`](lib/index.js)): records which files
+  contain which words, in `search-index.json`. Each update reads only the
+  bytes that were added since the last update. Updates run after each sync,
+  every minute for `~/.claude/projects`, and before each search. Search is a
+  substring match on lines. The index only makes the list of files shorter,
+  and it never removes a file that can match.
 - **Google Drive backup** ([`lib/backup.js`](lib/backup.js)): daily by
-  default (or weekly, or off), checked hourly, skipped when nothing changed.
-  It uploads one `scry-backup.tar.gz`, encrypted with the account key, of
-  all session files to the Drive `appDataFolder` (resumable upload, streamed
-  from disk), replacing the last one. **Restore** downloads it and merges: a session comes back when it is
-  missing locally or the local copy is shorter.
-- **Account** (the chip in the header): storage used, subscribing (opens
-  Stripe Checkout in the browser) or changing the GB, the Billing Portal, sync state and what is waiting on the
-  server, backup status and schedule, sign out. **New project** and **Token**
-  create and rotate tokens on the server when signed in.
+  default (or weekly, or off). The app checks each hour, and skips the
+  backup when no file changed. It uploads one `scry-backup.tar.gz` of all
+  session files, encrypted with the account key, to the Drive
+  `appDataFolder` (resumable upload from disk). The new backup replaces the
+  last one. **Restore** downloads the backup and merges it: the app uses a
+  session from the backup when the local file is missing or shorter.
+- **Account** (the chip in the header): storage used, subscribe (opens
+  Stripe Checkout in the browser) or change the GB, the Billing Portal, sync
+  state and the data on the server, backup status and schedule, sign out.
+  **New project** and **Token** make projects and tokens on the server.
 - **Menu** (top right): **Analytics** (on this Mac: sessions, activity,
-  projects and size on disk; synced to the account: per-project totals and a
-  30-day chart, from the server's `/analytics`), **Appearance** (System,
-  Light or Dark; remembered, and the native window follows), and **About
+  projects and size on disk; synced to the account: totals for each project
+  and a 30-day chart, from `/analytics` on the server), **Appearance**
+  (System, Light or Dark; the native window also changes), and **About
   Scry** (version, build, commit, build time, platform, server, account,
   sessions folder, update status and **Check for updates**).
 - **Auto refresh** every 5 seconds while the window is visible: the session
-  list (re-rendered only when it changed), new lines of the open session
-  (appended in place; the view follows them only if you were at the bottom),
-  and the account. The refresh icon in the header spins while it works and
-  is still otherwise (red, with the reason on hover, when it cannot
-  refresh); click it to refresh now. Projects refresh every 30 seconds.
-- Signed out, the app still works on local data. Creating a project or
-  generating a token asks you to sign in first: both live on the scry
-  server, and the token dialog shows `SCRY_INGEST_URL=https://usescry.com/ingest`,
-  since Claude sessions in the cloud cannot reach the Mac's
-  `127.0.0.1:9999`.
+  list (rendered again only when it changed), the new lines of the open
+  session (if you were at the bottom, the view stays at the bottom), and the
+  account. The refresh icon in the header turns while it refreshes. It is red
+  when it cannot refresh (the reason shows on hover). Click it to refresh
+  now. Projects refresh every 30 seconds.
+- When you are signed out, the app still works with local data. To make a
+  project or a token, you must sign in, because projects and tokens are on
+  the scry server. The token dialog shows
+  `SCRY_INGEST_URL=https://usescry.com/ingest`, because Claude sessions in
+  the cloud cannot get to `127.0.0.1:9999` on the Mac.
+- **Logs**: the app writes all its log messages (startup, sign-in, sync,
+  backups, updates) to `~/Library/Logs/Scry/scry.log`. At 5 MB, the file
+  becomes `scry.log.1`. About Scry shows the path, with Show in Finder.
 
-- **Logs**: the app writes everything it logs (startup, sign-in, sync,
-  backups, updates) to `~/Library/Logs/Scry/scry.log` (rotated to
-  `scry.log.1` at 5 MB). About Scry shows the path, with Show in Finder.
+### Build the DMG
 
-### Building the DMG
-
-The landing page's download buttons link to
+The download buttons of the landing page link to
 [`Scry-mac-arm64.dmg`](https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-arm64.dmg)
 (Apple Silicon) and
 [`Scry-mac-x64.dmg`](https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg)
 (Intel). [`.github/workflows/mac-app.yaml`](.github/workflows/mac-app.yaml)
 builds them on a macOS runner with `npm run dist:mac` (electron-builder) and
-replaces the DMGs on the `mac-latest` release. It runs only when triggered by
-hand: Actions → **Build macOS app** → **Run workflow**.
+replaces the DMGs on the `mac-latest` release. It runs only when you start
+it: Actions → **Build macOS app** → **Run workflow**.
 
-To keep the download small, each DMG holds one architecture (a universal build
-ships Electron twice), only Electron's English locale, and is LZFSE-compressed
-(`ULFO`). The app's version and build (workflow run number, commit, build time)
-show in the header of the UI, in **Scry → About Scry**, and at `GET /version`.
+To make the download small, each DMG has one architecture (a universal build
+has Electron two times), only the English locale of Electron, and LZFSE
+compression (`ULFO`). The version and build of the app (workflow run number,
+commit, build time) show in the header, in **Scry → About Scry**, and at
+`GET /version`.
 
-It does not install itself:
+To install:
 
 1. Open the DMG and drag **Scry** into **Applications**.
 2. The app is ad-hoc signed but not notarized, so Gatekeeper blocks the first
-   launch. Open it once, click **Done**, then in **System Settings → Privacy &
-   Security** click **Open Anyway** next to Scry and confirm. Or clear the
-   quarantine flag and open it normally:
+   launch. Open it one time and click **Done**. Then, in **System Settings →
+   Privacy & Security**, click **Open Anyway** next to Scry and confirm. Or
+   remove the quarantine flag and open it normally:
 
    ```bash
    xattr -dr com.apple.quarantine /Applications/Scry.app
@@ -364,197 +380,252 @@ It does not install itself:
 
 3. Click **Sign in to sync** and sign in with Google.
 
-The workflow stamps `build-info.json` with the Google OAuth client the app
-signs in with, from the `GOOGLE_DESKTOP_CLIENT_ID` and
-`GOOGLE_DESKTOP_CLIENT_SECRET` repository secrets (a *Desktop app* client; its
-secret is not confidential, it ships in the app). Without them the app works
-locally but cannot sign in.
+The workflow writes the Google OAuth client of the app into
+`build-info.json`, from the `GOOGLE_DESKTOP_CLIENT_ID` and
+`GOOGLE_DESKTOP_CLIENT_SECRET` repository secrets (a *Desktop app* client;
+its secret is not confidential, because it is in the app). If these secrets
+are missing, the workflow does not build.
 
-Notarizing (so step 2 goes away) needs an Apple Developer ID certificate and
-electron-builder's `CSC_LINK`/`APPLE_ID` secrets in the workflow, in place of
-`mac.identity: "-"`. The app is packaged without asar because `/plugin` runs
-`tar` on `claude-chat-logger/`, which must be a real directory.
+To notarize (then step 2 is not necessary), you need an Apple Developer ID
+certificate and the `CSC_LINK`/`APPLE_ID` secrets of electron-builder in the
+workflow, in place of `mac.identity: "-"`.
 
 ### Viewer
 
-- **Project menu** in the header: one project, or **All projects**. It scopes
-  both the session list and search.
-- **claude-code-local**: a read-only project over the
-  Claude Code transcripts in `~/.claude/projects/` on this machine. Its
-  sessions are `~/.claude/projects/<folder>/<id>.jsonl` (subagent transcripts
-  deeper down are searchable but not listed). It has no token, and nothing is
-  ingested into it.
-- **Sessions** sidebar: every session with its name (first prompt, else id),
-  id, created time (first line's `ts`) and last-updated time, newest first,
-  with a filter box. Refreshes every 20s.
-- Clicking a session opens its full log as a chat: user prompts right-aligned,
-  agent responses on the left with Markdown, collapsible thinking, tool calls
-  and results, and a badge on aborted/errored turns. Understands both the
-  chat-logger format and raw Claude Code transcript lines.
-- Cloud (claude.ai/code) sessions get an **Open in Claude** button in the
-  session header that opens the session's web chat,
-  `https://claude.ai/code/session_01...`. A session counts as a cloud session
-  when its id is a `session_01...` id (the chat-logger plugin's key in cloud
-  sessions) or one of its first lines has a `remote_session_id`; `/sessions`
-  and `/session` answer that link as `webUrl` (null otherwise). In the
-  Electron app it opens in the default browser.
-- Sessions show the **git repo** they work on, as `⎇ owner/repo @ branch`:
-  in the sidebar, and in the session header as a link to the repo at that
-  branch. For cloud sessions it comes from the chat-logger plugin's `repos`
-  field (the session's repositories and working branch from claude.ai/code,
-  else the working directory's `origin` remote); for `claude-code-local`
-  transcripts, from the `origin` remote in the transcript's `cwd` and its
-  `gitBranch`. `/sessions` and `/session` answer it as
-  `repos: [{ name, url, branch? }]` (`[]` when unknown). Sessions logged before
-  the plugin sent `repos` show none. The sidebar filter matches repo names and
-  branches.
+- **Project menu** in the header: one project, or **All projects**. It
+  applies to the session list and to search.
+- **Local projects**: read-only projects that show the sessions that each
+  coding agent keeps on this Mac. They have no token. See [Agents](#agents).
+  - **claude-code-local**: `~/.claude/projects/<folder>/<id>.jsonl`.
+    (Subagent transcripts in deeper folders are searched but not listed.)
+  - **codex-local**: `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`
+    and `~/.codex/archived_sessions/` (`$CODEX_HOME` if it is set).
+  - **antigravity-local**:
+    `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+    (or `transcript.jsonl`), with the title from
+    `annotations/<id>.pbtxt`. (`SCRY_ANTIGRAVITY_DIR` changes the folder.)
+- **Origin** of each session, as chips in the sidebar and the session header:
+  the agent (a dot in the color of its model vendor), the client, the
+  environment and the model, for example *Codex · App · Local ·
+  gpt-5.6-sol* or *Claude Code · Web · Cloud*. The sidebar filter matches
+  them too (type `codex`, `gemini`, `cloud`, `ide`, `opus`...).
+  `/sessions` and `/session` return it as `agent` and `origin` (see
+  [Agents](#agents)).
+- **Sessions** sidebar: all sessions with their name (the first prompt, or
+  else the id), id, created time (the `ts` of the first line) and last
+  update, newest first, with a filter box.
+- Click a session to open its full log as a chat: user prompts on the
+  right, agent responses on the left with Markdown, thinking that you can
+  open and close, tool calls and results (in agent transcripts), and a
+  badge on stopped turns and turns with errors. The viewer reads the
+  chat-logger format and Claude Code transcript lines. The local server
+  converts the lines of other agents to Claude Code transcript lines, and
+  leaves out the lines that are not part of the chat (token counts,
+  settings, the context that Codex adds to each turn).
+- Cloud (claude.ai/code) sessions have an **Open in Claude** button in the
+  session header. It opens the web chat of the session,
+  `https://claude.ai/code/session_01...`, in the default browser. A session
+  is a cloud session when its id is a `session_01...` id (the key that the
+  chat-logger plugin uses in cloud sessions), or when one of its first lines
+  has a `remote_session_id`. `/sessions` and `/session` return the link as
+  `webUrl` (null for other sessions).
+- Sessions show their **git repo** as `⎇ owner/repo @ branch`: in the
+  sidebar, and in the session header as a link to the repo at that branch.
+  For plugin sessions, it comes from the `repos` field of the plugin. For
+  `claude-code-local` transcripts, it comes from the `origin` remote at the
+  `cwd` of the transcript and its `gitBranch`. `/sessions` and `/session`
+  return it as `repos: [{ name, url, branch? }]` (`[]` when it is not known).
+  The sidebar filter also matches repo names and branches.
 - **Archive** (session header): hides a session from the sidebar and from
-  search, after a confirmation; nothing is deleted. **Archived** (top of the
-  sidebar) lists archived sessions, where **Unarchive** brings one back.
-  Marks are kept per Mac in `~/.jsonl-sessions/.scry/archived.json`; lines
-  synced into an archived session keep it archived. Local API:
+  search, after you confirm. It deletes nothing. **Archived** (top of the
+  sidebar) shows the archived sessions. **Unarchive** restores one. The marks
+  are on each Mac, in `~/.jsonl-sessions/.scry/archived.json`. A session
+  stays archived when new lines sync into it. Local API:
   `GET /sessions?archived=1`, `POST /sessions/archive {project, id, archived}`.
-- **Delete** (header, with a project selected): deletes the project after
-  you type its name to confirm. It is deleted on the scry server first (its
-  ingest token stops working, pending lines are dropped), then its sessions
-  on this Mac. Sessions in an older Drive backup come back if you restore it.
-  Projects only on this Mac (from before the server) are deleted locally;
-  `claude-code-local` cannot be deleted.
-- **Search** (`/` to focus) has two modes, switched in the search box and
-  remembered. Both cover every synced session and `~/.claude/projects/` with
-  **All projects**, or only the chosen project; archived sessions are left
-  out.
-  - **Smart** (the default): describe the session in your own words, e.g.
-    *"i was working on the login feature sometime last week, it was late at
-    night"*. Results are sessions, best match first, each with when it was
-    active and the passage that matched; clicking opens the session at it.
-    The header shows what was understood (the topic, and times as chips).
-    See **Smart search** below.
-  - **Exact**: case-insensitive substring match over lines. A local word
-    index (below) narrows which files are read. Clicking a hit opens the
-    session scrolled to that line.
+- **Delete** (header, when a project is selected): deletes the project after
+  you type its name to confirm. The app deletes it on the scry server first
+  (its token stops working, and its lines on the server are deleted), then
+  deletes its sessions on this Mac. If you restore an older Drive backup, its
+  sessions come back. You cannot delete `claude-code-local`.
+- **Search** (press `/` to go to it) has two modes. Select one in the search
+  box. The app remembers your choice. With **All projects**, both modes
+  search all synced sessions and `~/.claude/projects/`. Otherwise they search
+  only the selected project. They do not search archived sessions.
+  - **Smart** (the default): describe the session in your own words, for
+    example *"i was working on the login feature sometime last week, it was
+    late at night"*. The results are sessions, best match first. Each result
+    shows when the session was active and the text that matched. Click a
+    result to open the session at that text. The header shows how the app
+    read the query (the topic, and the times as chips). See **Smart search**
+    below.
+  - **Exact**: case-insensitive substring match on lines. The local word
+    index makes the list of files to read shorter. Click a result to open the
+    session at that line.
+- Old files that have no project (directly in `~/.jsonl-sessions/`) show as
+  **(no project)**.
 
 ### Smart search
 
-Runs entirely on the Mac, in the search index's process
-([`lib/index-process.js`](lib/index-process.js)); nothing leaves the machine.
+Smart search runs only on the Mac, in the process of the search index
+([`lib/index-process.js`](lib/index-process.js)). No data leaves the Mac.
 
-- **Understanding the query** ([`lib/nlq.js`](lib/nlq.js), rules, no model):
-  dates (*today, yesterday, last night, 3 days ago, a couple of weeks ago,
+- **Read the query** ([`lib/nlq.js`](lib/nlq.js), rules, no model): dates
+  (*today, yesterday, last night, 3 days ago, a couple of weeks ago,
   last/this week, the week before last, early last month, in march, dec 3,
   on tuesday, last weekend, recently, the other day, 2026-11-30*), times of
   day on the local clock (*late at night, around midnight, in the small
   hours, early morning, morning, around noon, afternoon, after work,
-  evening, at night, around 3pm*), *on a weekend / weekday*, and filler (*i
-  was working on, find the session where, sometime, i think*). What is
-  left is the topic.
-- **Matching the topic** ([`lib/semantic.js`](lib/semantic.js)): each
-  session's prompts, the start of each answer and Claude Code's summaries are
-  embedded with **bge-small-en-v1.5** (BAAI, 33M parameters, int8 ONNX, about
-  34 MB), downloaded at set-up (below) ([`lib/embedder.js`](lib/embedder.js): BERT
-  WordPiece in JavaScript, onnxruntime-web's WebAssembly build, one binary
-  for Apple Silicon and Intel). Similar meanings score high without shared
-  words (*payments* finds a Stripe Checkout session, *the app crashed* an
-  unhandled exception). That is blended with a word match from the word
-  index that counts synonyms from a list of coding vocabulary
+  evening, at night, around 3pm*), *on a weekend / weekday*, and filler
+  words (*i was working on, find the session where, sometime, i think*). The
+  remaining text is the topic.
+- **Match the topic** ([`lib/semantic.js`](lib/semantic.js)): the prompts,
+  the start of each answer and the Claude Code summaries of each session get
+  embeddings from **bge-small-en-v1.5** (BAAI, 33M parameters, int8 ONNX,
+  about 34 MB). The app downloads the model at set-up (see below).
+  [`lib/embedder.js`](lib/embedder.js) has BERT WordPiece in JavaScript and
+  uses the WebAssembly build of onnxruntime-web (one binary for Apple
+  Silicon and Intel). Similar meanings get a high score also without the
+  same words (*payments* finds a Stripe Checkout session, *the app crashed*
+  finds an unhandled exception). This score is mixed with a word match from
+  the word index. The word match uses a list of synonyms for coding words
   ([`lib/synonyms.js`](lib/synonyms.js): *auth/login/OAuth/sign-in*,
-  *bug/error/regression*, *deploy/release/ship*, ...), weighted by how rare
-  the word is. Subagent transcripts count for their session.
-- **Matching the times**: a session fits by the minutes it was active.
-  Times are soft: a session just outside *last week*, or at 9pm for *late at
-  night*, ranks lower but still shows, as does the right topic at another
-  time.
-- **Set-up**: the app does not ship the model, to stay small. On first
-  launch it offers to set smart search up (once; later from the header chip
-  or **Menu → Smart search**): that downloads the model from Hugging Face
-  into `~/Library/Application Support/Scry/models/` with Electron's
-  `net.fetch` (Chromium's network stack, so the Mac's proxy settings, PAC
-  files and certificate store apply)
-  ([`lib/model-download.js`](lib/model-download.js): a pinned revision,
-  each file SHA-256 checked, retried, `MODEL.json` written last), then reads
-  every session in the background. Until then smart search matches words
-  (with synonyms) and times, and says so. The choice is recorded
-  (`models/smart-search.json`), so a download cut short by quitting resumes
-  at the next launch; **Cancel download** forgets it.
-- **Status**: a chip in the header while it is not ready: *Set up smart
-  search*, *Downloading model 43%*, *Indexing 62%*, or *needs attention* (a
-  failed download, with **Try again**); it goes away once ready. It opens the
-  Smart search dialog: the two steps (download, read your sessions) with
-  progress, which updates every second. The local API:
-  `GET /smart/status` → `{ phase: off | downloading | indexing | ready | error,
-  error, download: { received, total }, sessions, chunks, embedded }`,
-  `POST /smart/setup`, `POST /smart/cancel`.
-- **Index**: `smart-index.json` in the app's data folder (prompts and
-  answer starts up to 700 characters, int8 vectors, active minutes),
-  incremental like the word index. Sessions are read for times and words at
-  once; embedding runs after set-up, newest first, on at most half the
-  cores (4 threads), and search uses what is done. A change of model
-  re-embeds.
+  *bug/error/regression*, *deploy/release/ship*, ...), and rare words count
+  more. Subagent transcripts count for their session.
+- **Match the times**: a session matches by the minutes when it was active.
+  Times are not strict. A session just before *last week*, or at 9pm for
+  *late at night*, gets a lower rank but is still in the results. A session
+  with the correct topic at a different time is also in the results.
+- **Set-up**: the model is not in the app, to keep the app small. At the
+  first launch, the app offers to set up smart search (one time; after that,
+  use the header chip or **Menu → Smart search**). This downloads the model
+  from Hugging Face into `~/Library/Application Support/Scry/models/` with
+  `net.fetch` of Electron. (It uses the network stack of Chromium, so the
+  proxy settings, PAC files and certificates of the Mac apply.)
+  [`lib/model-download.js`](lib/model-download.js) uses one fixed revision,
+  checks the SHA-256 of each file, tries again after errors, and writes
+  `MODEL.json` last. Then the app reads all sessions in the background.
+  Until then, smart search matches words (with synonyms) and times, and
+  tells you so. The app records the choice (`models/smart-search.json`). If
+  you quit the app during the download, the download continues at the next
+  launch. **Cancel download** removes the choice.
+- **Status**: a chip in the header while smart search is not ready: *Set up
+  smart search*, *Downloading model 43%*, *Indexing 62%*, or *needs
+  attention* (a failed download, with **Try again**). It goes away when
+  smart search is ready. It opens the Smart search dialog, which shows the
+  two steps (download, read your sessions) and their progress every second.
+  Local API: `GET /smart/status` → `{ phase: off | downloading | indexing |
+  ready | error, error, download: { received, total }, sessions, chunks,
+  embedded }`, `POST /smart/setup`, `POST /smart/cancel`.
+- **Index**: `smart-index.json` in the data folder of the app (prompts and
+  the start of answers, up to 700 characters, int8 vectors, active minutes).
+  Like the word index, it reads only new lines. The app reads sessions for
+  times and words immediately. After set-up, it makes embeddings in the
+  background, newest sessions first, with at most half of the cores (at
+  most 4 threads). Search uses the embeddings that are done. If the model
+  changes, the app makes all embeddings again.
 - **Development**: `npm run fetch-model` puts the model in `models/`
-  (git-ignored) for the tests; the app itself always uses its data folder,
-  so set-up can be tried from `npm start`. The app packages only the three
-  onnxruntime-web files it loads (about 15 MB) and never `models/`.
+  (git-ignored) for the tests. The app always uses its data folder, so you
+  can try set-up from `npm start`. The app package has only the three
+  onnxruntime-web files that it loads (about 15 MB) and never `models/`.
 
-Port, data directory, local projects, the server URL and the Google client
-are set in `CONFIG` at the top of `main.js`.
+The port, data folder, local projects, server URL and Google client are in
+`CONFIG` at the top of `main.js`.
+
+## Agents
+
+[`lib/agents.js`](lib/agents.js) has one adapter for each coding agent.
+Everything that reads session files (the session list, the viewer, exact
+search, the word index and smart search) goes through it, so a new agent is
+one new adapter.
+
+| Agent | Model vendor | Local folder | Line format |
+|---|---|---|---|
+| `claude-code` | Anthropic | `~/.claude/projects` | Claude Code transcript; chat-logger lines (synced) |
+| `codex` | OpenAI | `~/.codex` (`sessions/`, `archived_sessions/`) | Codex rollout: `session_meta`, `turn_context`, `response_item`, `event_msg` |
+| `antigravity` | Google | `~/.gemini/antigravity` (`brain/<id>/…`) | Antigravity steps: `USER_INPUT`, `PLANNER_RESPONSE`, ... |
+
+An adapter knows:
+
+- **Layout**: which files under its folder are sessions, and the session id
+  of each file (the file name for Claude Code, the UUID at the end of the
+  rollout file for Codex, the `brain/` folder for Antigravity). Other files
+  (Codex's `history.jsonl`, Antigravity's copies of the transcript in
+  `chunks/`) are not listed, indexed or searched.
+- **Format**: whether a line is in its format (`sniff`), and how to convert
+  it to a canonical message, which has the shape of a Claude Code
+  transcript line (`{type: user|assistant, timestamp, message: {content:
+  [text | thinking | tool_use | tool_result]}}`). The synced folder
+  (`~/.jsonl-sessions`) is not tied to one agent: the agent of each file
+  comes from its first lines. Thus lines of any agent can be synced.
+- **Origin**: where a session came from, from its first 256 KB:
+
+  | Field | Values | Claude Code | Codex | Antigravity |
+  |---|---|---|---|---|
+  | `agent` | `claude-code`, `codex`, `antigravity` | | | |
+  | `provider` | `anthropic`, `openai`, `google` (or another `model_provider` id) | from the model | from the model, else `session_meta.model_provider` | from the model |
+  | `client` | `cli`, `desktop`, `ide`, `web`, `sdk`, `ci` | `entrypoint` (`CLAUDE_CODE_ENTRYPOINT`: `cli`, `claude-vscode`, `claude-desktop`, `sdk-ts`, ...); `web` for cloud sessions | `session_meta.originator` (`codex_cli_rs`, `codex_vscode`, `Codex Desktop`, `codex_exec`), else `.source` | `desktop` |
+  | `environment` | `local`, `remote` | `remote` for a claude.ai/code session (a `session_01...` id, `remote_session_id`, or `remote: true`); `local` in a local project or with an `entrypoint` | `local` in a local project | `local` in a local project |
+  | `model` | the model id | `message.model` | `turn_context.model` | `model` of a step |
+
+  `version` (the agent's version) and `entrypoint` (the raw value of the
+  client) are also returned. A value that is not known is `null`.
+
+To add an agent, add an adapter to `ADAPTERS` (layout, `sniff`, `normalize`,
+`describe`, and optionally `title`, `remote` and `cwd` for the session title
+and git repo) and its folder to `defaultLocalProjects`. Then add its avatar
+and label to `AGENTS` in `public/app.html`.
+
+Only Claude Code sessions sync through the scry server today (with the
+plugin). Codex and Antigravity sessions are read from the folders on the
+Mac.
 
 ## Plugin
 
-The server's `GET /plugin` answers a tar.gz of [`claude-chat-logger/`](claude-chat-logger/),
-the Claude Code plugin that sends session transcripts to `/ingest`. Cloud
-environment setup scripts install the plugin from this endpoint (see the
-plugin's README); it is unauthenticated because setup scripts cannot read
-secrets, and the tarball is just the plugin's code.
-
-### Migrating pre-project data
-
-Files ingested before projects existed sit directly in the data dir. The UI
-still shows them under **(no project)**; to assign them a project, move them
-into a subdirectory:
-
-```bash
-mkdir -p ~/.jsonl-sessions/work && mv ~/.jsonl-sessions/*.jsonl ~/.jsonl-sessions/work/
-```
-
-On `402` (storage full) and `507` (the Mac has not synced for a while) it
-shows a toast and keeps the lines queued.
+[`claude-chat-logger/`](claude-chat-logger/) is the Claude Code plugin that
+sends sessions to `/ingest`. `GET /plugin` on the server sends it as a
+tar.gz. The setup scripts of cloud environments install it from there (see
+the [plugin README](claude-chat-logger/README.md)). No sign-in is necessary
+for `/plugin`, because setup scripts cannot read secrets, and the file
+contains only the plugin code.
 
 ## Mac app updates
 
-The server decides which app versions may run, from two versions (admins
-see both on the web account page, under **Mac app versions**):
+The server decides which app versions can run. It uses two versions. Admins
+see both on the web account page, under **Mac app versions**.
 
-- **Minimum**: an app below it must update. It shows a full-screen *Update
-  required* screen with a download button, stops syncing, and the server
-  answers every request carrying its version (`X-Scry-App-Version`) with
-  `426` and the reason, so it holds even if the screen is bypassed. Sessions
-  already on the Mac stay readable once updated. **Set it in LaunchDarkly**:
-  the string flag `scry-mac-min-version` (e.g. `1.0.40`; empty or not a
-  version means no minimum). The server evaluates it with one context,
-  kind `service`, key `scry-server`, and gets changes by LaunchDarkly's
-  stream, so a change applies within seconds. If LaunchDarkly is unreachable
-  or the flag is missing, there is no minimum: an outage never locks anyone
-  out.
-- **Latest**: an app below it shows a banner offering the update, with the
-  notes; **Later** hides it until a newer version is out. **Set by the build
-  workflow**: every **Build macOS app** run uploads `latest.json` to the
-  `mac-latest` release after the DMGs, and the server reads it every 5
-  minutes (keeping the last good one if it can't).
+- **Minimum**: an app below it must update. The app shows a full-screen
+  *Update required* screen with a download button, and stops sync. The
+  server sends `426` and the reason for each request that has the app
+  version (`X-Scry-App-Version`). Thus the update is required also if the app
+  does not show the screen. After the update, the sessions on the Mac are
+  still there. **Set it in LaunchDarkly**: the string flag
+  `scry-mac-min-version` (for example `1.0.40`; empty, or not a version,
+  means no minimum). The server uses one context, kind `service`, key
+  `scry-server`. LaunchDarkly sends flag changes to the server immediately,
+  so a change applies in seconds. If LaunchDarkly is not available, or the
+  flag does not exist, there is no minimum. Thus an outage never blocks an
+  app. (The server always requires at least 1.1.0, see above.)
+- **Latest**: an app below it shows a banner with the update and the notes.
+  **Later** hides the banner until a newer version is available. **The build
+  workflow sets it**: each **Build macOS app** run uploads `latest.json` to
+  the `mac-latest` release after the DMGs. The server reads it every 30
+  seconds, and keeps the last good value if it cannot read it.
 
 The app checks `GET /mac/version?version=<its version>` at launch and every
-hour, and reacts at once to a `426`. Lowering the minimum again lets a
-blocked app resume on its next check (**Check again**). Browsers and the
-plugin send no version and are never refused.
+5 minutes, and immediately after a `426`. If you lower the minimum again, a
+blocked app starts again at its next check (**Check again**). Browsers and
+the plugin do not send a version, and the server never refuses them.
 
-Versions are the app's `package.json` version (major.minor.patch). Every
-build gets a new one: the workflow's `version` input, or, left empty,
-`<major>.<minor>.<run number>` from `package.json` (bump major or minor
-there by hand when you want). The workflow refuses a version that is not
-above the published one. To release: run **Build macOS app** (optionally
-with notes), and the latest updates itself; raise `scry-mac-min-version` in
-LaunchDarkly only when older apps must stop. "Update" opens the DMG download for the
-Mac's architecture (`SCRY_MAC_DOWNLOAD_ARM64`/`_X64`, default the
-`mac-latest` release); installing replaces the app in Applications.
+Versions are the `package.json` version of the app (major.minor.patch). Each
+build gets a new version: the `version` input of the workflow, or, if it is
+empty, `<major>.<minor>.<run number>` from `package.json`. (Change major or
+minor there by hand when necessary.) The workflow refuses a version that is
+not above the published version. To release: run **Build macOS app** (with
+notes if you want), and the latest version changes. Increase
+`scry-mac-min-version` in LaunchDarkly only when older apps must stop.
+"Update" opens the DMG download for the architecture of the Mac
+(`SCRY_MAC_DOWNLOAD_ARM64`/`_X64`, by default the `mac-latest` release).
+The user installs the DMG to replace the app in Applications.
 
 ### Hot updates (no DMG)
 
@@ -562,7 +633,7 @@ Most releases change only the app's JavaScript and HTML, so the app updates
 that in place without a reinstall (and without an Apple Developer ID):
 
 - Scry.app is the *shell*: Electron, the loader (`main.js`) and a copy of the
-  app's code (`app.js`, `lib/`, `public/`, `claude-chat-logger/`). The build
+  app's code (`app.js`, `lib/` and `public/`). The build
   workflow also publishes that code as `scry-bundle.tar.gz`, signed with
   ed25519, and puts its manifest in `latest.json` (`bundle`); the server
   passes it on in `/mac/version`.
@@ -603,17 +674,19 @@ hot updates reach them, and again if the key ever changes.
 ## Deployment
 
 The `Dockerfile` builds the Go server into a static binary on distroless
-(about 7 MB; idle memory around 10 MB), with `public/` and
-`claude-chat-logger/`, storing state and the spool in the `/data` volume.
-`.github/workflows/docker.yaml` runs the Go tests and the app's tests, then
-pushes `teltrix/scry:latest` and `:<sha>` on every push to `master`.
+(about 7 MB; about 10 MB of memory when idle), with `public/` and
+`claude-chat-logger/`. The database and the spool are in the `/data`
+volume. `.github/workflows/docker.yaml` runs the Go tests and the app tests,
+then pushes `teltrix/scry:latest` and `:<sha>` for each push to `master`.
 `deploy/hetzner.yaml` runs it on Kubernetes behind Traefik at
-`https://usescry.com`; its header lists the `scry-env` secret's keys and the
-apply order of the other manifests: `deploy/scry-ingress.yaml` (TLS for
-`usescry.com` and `www.usescry.com`, with `www` redirected to the apex, since
-Google sign-in and the session cookie need one origin),
-`deploy/cluster-issuer.yaml` (Let's Encrypt via cert-manager; set its email)
-and `deploy/backup-gcs.yaml` (the database backup).
+`https://usescry.com`. Its header lists the keys of the `scry-env` secret
+and the order in which to apply the other manifests:
+
+- `deploy/scry-ingress.yaml`: TLS for `usescry.com` and `www.usescry.com`.
+  `www` redirects to `usescry.com`, because Google sign-in and the session
+  cookie need one origin.
+- `deploy/cluster-issuer.yaml`: Let's Encrypt with cert-manager.
+- `deploy/backup-gcs.yaml`: the database backup.
 
 Setup:
 
@@ -623,23 +696,20 @@ Setup:
    (`SCRY_GOOGLE_DESKTOP_CLIENT_ID`, and the repository secrets for the Mac
    build). Enable the Google Drive API, and add the `drive.appdata` scope to
    the consent screen.
-2. Stripe: a product "Scry storage" with a recurring monthly price of $10 per
-   unit (`STRIPE_PRICE_GB`); a webhook to `/billing/webhook` with the events
-   above; and the Billing Portal enabled (cancellation, payment methods,
-   invoices; quantity changes there are picked up by the webhook too).
-
-The Go server does not read the old Node server's files (`/data/<project>/*.jsonl`,
-`/data/.scry/`); copy them into a Mac's `~/.jsonl-sessions/` to keep them.
+2. Stripe: a product "Scry storage" with a recurring monthly price of $10
+   for each unit (`STRIPE_PRICE_GB`), a webhook to `/billing/webhook` with
+   the events above, and the Billing Portal (cancellation, payment methods,
+   invoices; the webhook also gets quantity changes from the portal).
 
 ## Run it all locally
 
-The Mac app's own local server uses port 9999, so run the scry server on
-another port (8080 here). Google sign-in needs real OAuth clients, even
-locally (one-time setup, step 1).
+The local server of the Mac app uses port 9999, so run the scry server on a
+different port (8080 here). Google sign-in needs real OAuth clients, also
+locally (step 1, one time).
 
-1. **Google Cloud Console** (any project): enable the **Google Drive API**;
-   on the OAuth consent screen add the `drive.appdata` scope and yourself as a
-   test user; create two OAuth clients:
+1. **Google Cloud Console** (any project): enable the **Google Drive API**.
+   On the OAuth consent screen, add the `drive.appdata` scope, and add
+   yourself as a test user. Make two OAuth clients:
    - *Web application*, authorized JavaScript origin `http://localhost:8080`
      (use `localhost`, not `127.0.0.1`);
    - *Desktop app* (its loopback redirect needs no setup).
@@ -655,15 +725,16 @@ locally (one-time setup, step 1).
    ./scry-server
    ```
 
-   (`cd server && go run .` works too: it finds `../public` and
-   `../claude-chat-logger`.) Add `SCRY_MAC_MIN_VERSION=` /
-   `SCRY_MAC_LATEST_VERSION=` to try the update screens without LaunchDarkly
-(with `SCRY_APP_VERSION` set on the app: a checkout reports `dev`).
-   Open `http://localhost:8080/app` and sign in; projects and tokens are
-   created in the app (step 3).
+   (`cd server && go run .` also works: it finds `../public` and
+   `../claude-chat-logger`.) To see the update screens without LaunchDarkly,
+   add `SCRY_MAC_MIN_VERSION=` / `SCRY_MAC_LATEST_VERSION=`, and set
+   `SCRY_APP_VERSION` on the app (a checkout sends `dev`). Open
+   `http://localhost:8080/app` and sign in. You make projects and tokens in
+   the app (step 3).
 
-3. **Mac app**, in development (quit any installed Scry first; it holds 9999).
-   After signing in, **New project** creates a project; copy its token:
+3. **Mac app**, in development (quit an installed Scry first, because it
+   uses port 9999). After you sign in, **New project** makes a project. Copy
+   its token.
 
    ```bash
    npm install
@@ -675,44 +746,43 @@ locally (one-time setup, step 1).
 
    Or as a real app bundle: write `build-info.json` (git-ignored) with
    `{"serverUrl":"http://localhost:8080","googleClientId":"...","googleClientSecret":"..."}`,
-   then `npx electron-builder --mac --dir` and open `dist/mac-arm64/Scry.app`
-   (`dist/mac/Scry.app` on Intel). `npm run dist:mac` builds the DMGs.
+   then run `npx electron-builder --mac --dir` and open
+   `dist/mac-arm64/Scry.app` (`dist/mac/Scry.app` on Intel).
+   `npm run dist:mac` builds the DMGs.
 
-4. **Send sessions**: point a Claude Code at it (`SCRY_INGEST_URL=http://localhost:8080/ingest`,
-   `SCRY_PROJECT`, `SCRY_INGEST_TOKEN`, with the plugin from
-   `http://localhost:8080/plugin`), or post lines by hand:
+4. **Send sessions**: set up Claude Code with the plugin from
+   `http://localhost:8080/plugin` and `SCRY_INGEST_URL=http://localhost:8080/ingest`,
+   `SCRY_PROJECT` and `SCRY_INGEST_TOKEN`. The server accepts only encrypted
+   lines, so use the plugin; `curl` with plain text gets `400`.
 
-   ```bash
-   curl -X POST http://localhost:8080/ingest \
-     -H "Authorization: Bearer $TOKEN" -H 'X-Project: work' -H 'X-Session-Id: s1' \
-     --data-binary '{"kind":"prompt","prompt":"hello flamingo"}'
-   ```
-
-If sign-in in the app fails, the dialog names the step and the reason, e.g.
-`scry server: could not reach localhost:8080 (ECONNREFUSED ::1:8080)`: check
-the server is running and `SCRY_SERVER_URL` matches it (`curl
-http://localhost:8080/healthz`). `Google sign-in: ...` means the app could
-not reach Google's token endpoint (a proxy or VPN). A `401` saying the
-credential "is for another app" means the server's
-`SCRY_GOOGLE_DESKTOP_CLIENT_ID` is not the app's client id. To look at the
+If sign-in in the app fails, the dialog shows the step and the reason, for
+example `scry server: could not reach localhost:8080 (ECONNREFUSED ::1:8080)`.
+Make sure that the server runs and that `SCRY_SERVER_URL` is correct
+(`curl http://localhost:8080/healthz`). `Google sign-in: ...` means the app
+could not get to the Google token endpoint (a proxy or VPN). A `401` that
+says the credential "is for another app" means the server's
+`SCRY_GOOGLE_DESKTOP_CLIENT_ID` is not the client id of the app. To see the
 data: `sqlite3 .dev-data/scry.db 'select email, ingested_bytes from users'`.
 
-What to check: the session shows up in the app within seconds and search
-finds `flamingo`; `.dev-data/spool/g_*/` is empty again (deleted once synced)
-and the web page says 0 KB waiting; quit the app, send more, and it syncs on
-the next launch; **Back up now** then **Restore** (after deleting a file in
-`~/.jsonl-sessions/`) in the account dialog; your backup shows under
-drive.google.com → Settings → Manage apps → Scry (hidden app data). Limits:
-restart the server with `SCRY_FREE_MB=1` and post over 1 MB for the `402`,
-or with `SCRY_SPOOL_MB=1` and the app quit for the `507`.
+What to check:
 
-Billing, with Stripe in test mode: create the price with
-`stripe prices create --unit-amount 1000 --currency usd -d "recurring[interval]=month" -d "product_data[name]=Scry storage"`,
-enable the customer portal in the test dashboard (Settings → Billing →
-Customer portal), run `stripe listen --forward-to localhost:8080/billing/webhook`,
+- The session shows in the app in a few seconds, and search finds it.
+- `.dev-data/spool/g_*/` is empty again (deleted after sync), and the web
+  page shows 0 KB on the server.
+- Quit the app, send more, and the app syncs at the next launch.
+- In the account dialog, click **Back up now**. Delete a file in
+  `~/.jsonl-sessions/`, then click **Restore**. Your backup shows in
+  drive.google.com → Settings → Manage apps → Scry (hidden app data).
+- Limits: start the server with `SCRY_FREE_MB=1` and send more than 1 MB to
+  get `402`, or with `SCRY_SPOOL_MB=1` while the app is closed to get `507`.
+
+Billing, with Stripe in test mode: make the price with
+`stripe prices create --unit-amount 1000 --currency usd -d "recurring[interval]=month" -d "product_data[name]=Scry storage"`.
+Turn on the customer portal in the test dashboard (Settings → Billing →
+Customer portal). Run `stripe listen --forward-to localhost:8080/billing/webhook`,
 and start the server with `STRIPE_SECRET_KEY=sk_test_...`,
-`STRIPE_PRICE_GB=price_...` and the `whsec_...` that `stripe listen` prints.
-Pay with card `4242 4242 4242 4242`.
+`STRIPE_PRICE_GB=price_...` and the `whsec_...` that `stripe listen` shows.
+Pay with the card `4242 4242 4242 4242`.
 
 ## Test
 
@@ -722,15 +792,24 @@ npm test
 ```
 
 - `server/server_test.go`: sign-in (bad signatures, audiences, expiry,
-  issuers), per-user projects and tokens, ingest, the spool, long polling,
-  acks deleting data, the 402 and 507 limits, the storage subscription
-  (Checkout, quantity changes, out-of-order and retried webhooks, past_due,
-  cancellation), admin routes, and a restart.
-- `test/smoke.js`: the app's local server: ingest, projects, sessions, search.
-- `test/index.js`: the search index (incremental updates, truncation, long
-  words, and a randomized check that it never misses a match).
-- `test/cloud.js`: end to end, building and running the Go server: Google
+  issuers), projects and tokens for each user, ingest, the spool, long poll,
+  acks that delete data, the 402 and 507 limits, the storage subscription
+  (Checkout, quantity changes, webhooks out of order and repeated, past_due,
+  cancellation), admin routes, the database backup, and a restart.
+- `server/e2e_test.go`: end-to-end encryption on the server (keys, escrow,
+  envelopes, tokens).
+- `server/blog_test.go`: the blog, from the real `public/` folder.
+- `test/e2e.js`: [`lib/e2e.js`](lib/e2e.js): lines, recovery codes and the
+  encrypted backup format.
+- `test/smoke.js`: the local server of the app: projects, sessions, search,
+  archive and project delete.
+- `test/index.js`: the search index (incremental updates, files that get
+  shorter, long words, and a random check that it never misses a match).
+- `test/smart.js`: smart search: the query parser, and ranking by topic and
+  time. With the model (`npm run fetch-model`), it also checks matches by
+  meaning.
+- `test/cloud.js`: end to end, with the Go server built and running: Google
   sign-in through a fake OAuth endpoint (PKCE checked), project creation,
-  ingest, background sync and server-side deletion, local search, Drive
-  backup and restore against a fake Drive, restart, sign-out. Skipped
-  without Go.
+  ingest, background sync and delete on the server, local search, Drive
+  backup and restore with a fake Drive, restart, sign-out. Skipped without
+  Go.

@@ -16,22 +16,22 @@ import (
 	ld "github.com/launchdarkly/go-server-sdk/v7"
 )
 
-// The Mac app's update policy:
+// The update policy of the Mac app:
 //   - minimum: the LaunchDarkly string flag scry-mac-min-version. An app
-//     below it must update: it blocks itself, and the server answers its API
-//     calls (those carrying X-Scry-App-Version) with 426. Flag changes reach
-//     the server by LaunchDarkly's stream, so they apply within seconds.
-//   - latest: the newest build, read from the latest.json that the "Build
-//     macOS app" workflow uploads to the mac-latest release. An app below it
-//     is offered the update but keeps working.
+//     below it must update. The app blocks itself, and the server sends 426
+//     for its API calls (the calls with X-Scry-App-Version). LaunchDarkly
+//     sends flag changes to the server immediately, so they apply in seconds.
+//   - latest: the newest build, from the latest.json that the "Build macOS
+//     app" workflow uploads to the mac-latest release. The server reads it
+//     every 30 seconds. An app below it shows the update but continues to work.
 //   - bundle: latest.json's code bundle manifest, when the build published
 //     one (see lib/bundle.js in the app). Passed on as is: the app checks
 //     its signature and decides whether it can run it instead of a new DMG.
 // SCRY_MAC_MIN_VERSION and SCRY_MAC_LATEST_VERSION override both (local
-// development, tests). When LaunchDarkly or the release is unreachable,
-// the minimum is "none" (no app is ever locked out by an outage) and the
-// latest is the last one read.
-// Versions are major.minor.patch (the app's package.json version).
+// development, tests). When LaunchDarkly or the release is not available,
+// there is no minimum (an outage never blocks an app), and latest is the
+// last value that the server read.
+// Versions are major.minor.patch (the version in the package.json of the app).
 
 const (
 	appVersionHeader = "X-Scry-App-Version"
@@ -52,7 +52,7 @@ func parseVersion(v string) ([3]int, bool) {
 	return out, true
 }
 
-// compareVersions answers -1, 0 or 1; ok is false when either is not a version.
+// compareVersions returns -1, 0 or 1. ok is false when a or b is not a version.
 func compareVersions(a, b string) (int, bool) {
 	va, ok1 := parseVersion(a)
 	vb, ok2 := parseVersion(b)
@@ -70,7 +70,7 @@ func compareVersions(a, b string) (int, bool) {
 	return 0, true
 }
 
-// below reports whether version v is below bound (false when either is unset).
+// below returns true if version v is below bound (false when v or bound is empty).
 func below(v, bound string) bool {
 	c, ok := compareVersions(v, bound)
 	return ok && c < 0
@@ -78,7 +78,7 @@ func below(v, bound string) bool {
 
 // ---------- minimum: LaunchDarkly ----------
 
-// MinVersionSource answers the current minimum app version ("" for none).
+// MinVersionSource returns the current minimum app version ("" for none).
 type MinVersionSource interface {
 	MinVersion() string
 	Describe() string
@@ -94,15 +94,16 @@ func (s staticMin) Describe() string {
 	return "SCRY_MAC_MIN_VERSION"
 }
 
-// LDMinVersion evaluates the scry-mac-min-version flag. The SDK keeps the
-// flags in memory and streams changes, so each evaluation is local.
+// LDMinVersion gets the value of the scry-mac-min-version flag. The SDK keeps
+// the flags in memory and gets changes as they occur, so each evaluation is
+// local.
 type LDMinVersion struct {
 	client *ld.LDClient
 	ctx    ldcontext.Context
 }
 
-// NewLDMinVersion connects with a server-side SDK key, waiting up to
-// `wait` for the first flag data; it keeps retrying in the background.
+// NewLDMinVersion connects with a server-side SDK key. It waits for at most
+// `wait` for the first flag data, and then continues to try in the background.
 func NewLDMinVersion(sdkKey string, wait time.Duration) (*LDMinVersion, error) {
 	return newLDMinVersion(sdkKey, ld.Config{}, wait)
 }
@@ -115,8 +116,9 @@ func newLDMinVersion(sdkKey string, cfg ld.Config, wait time.Duration) (*LDMinVe
 	if err != nil {
 		log.Printf("scry: LaunchDarkly is not ready yet (%v); the minimum app version is unset until it is", err)
 	}
-	// One context for the whole server: the flag is a global policy. Target
-	// the "service" context kind, key scry-server, or just set the default.
+	// One context for all of the server, because the flag is a global policy.
+	// Target the "service" context kind with key scry-server, or set the
+	// default value.
 	ctx := ldcontext.NewBuilder("scry-server").Kind("service").Name("scry server").Build()
 	return &LDMinVersion{client: client, ctx: ctx}, nil
 }
@@ -124,7 +126,7 @@ func newLDMinVersion(sdkKey string, cfg ld.Config, wait time.Duration) (*LDMinVe
 func (l *LDMinVersion) MinVersion() string {
 	v, err := l.client.StringVariation(minVersionFlag, l.ctx, "")
 	if err != nil {
-		return "" // flag missing or LaunchDarkly unreachable: fail open
+		return "" // no flag, or LaunchDarkly is not available: no minimum
 	}
 	v = strings.TrimSpace(v)
 	if _, ok := parseVersion(v); !ok {
@@ -150,8 +152,8 @@ type LatestInfo struct {
 	Bundle json.RawMessage `json:"bundle,omitempty"`
 }
 
-// LatestSource reads latest.json from URL every `every`, keeping the last
-// good answer. Override (SCRY_MAC_LATEST_VERSION) skips fetching.
+// LatestSource reads latest.json from URL every `every`, and keeps the last
+// good value. With Override (SCRY_MAC_LATEST_VERSION), it does not read URL.
 type LatestSource struct {
 	URL      string
 	Override string
@@ -222,7 +224,7 @@ func (l *LatestSource) Refresh() error {
 	return nil
 }
 
-// Run refreshes every `every` until stop is closed.
+// Run reads latest.json every `every` until stop is closed.
 func (l *LatestSource) Run(every time.Duration, stop <-chan struct{}) {
 	if l == nil || l.Override != "" || l.URL == "" {
 		return
@@ -248,7 +250,7 @@ type AppPolicy struct {
 	BuiltAt  string            `json:"builtAt,omitempty"`
 	Download map[string]string `json:"download"` // arch -> DMG URL
 	Bundle   json.RawMessage   `json:"bundle,omitempty"`
-	Sources  map[string]string `json:"sources"` // where minimum and latest come from
+	Sources  map[string]string `json:"sources"`  // the sources of minimum and latest
 }
 
 func (s *Server) appPolicy() AppPolicy {
@@ -274,8 +276,9 @@ func (s *Server) appPolicy() AppPolicy {
 	}
 }
 
-// GET /mac/version[?version=1.2.3]: the policy, and for a version, whether it
-// must (required) or may (available) update. Public: the app checks it signed out too.
+// GET /mac/version[?version=1.2.3]: the policy. For a version, it also tells
+// if the app must update (required) or can update (available). No sign-in
+// is necessary, because the app also checks it when signed out.
 func (s *Server) handleMacVersion(w http.ResponseWriter, r *http.Request) {
 	p := s.appPolicy()
 	out := map[string]any{"minimum": p.Minimum, "latest": p.Latest, "notes": p.Notes, "builtAt": p.BuiltAt, "download": p.Download, "sources": p.Sources, "bundle": nullable(p.Bundle)}
@@ -289,8 +292,9 @@ func (s *Server) handleMacVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 // requireAppVersion refuses API calls from a Mac app below the minimum with
-// 426, so a required update holds even if the app's screen is bypassed.
-// Browsers and the plugin send no X-Scry-App-Version and are not affected.
+// 426. Thus a required update applies also if the app does not show its
+// update screen. Browsers and the plugin do not send X-Scry-App-Version, so
+// this does not apply to them.
 func (s *Server) requireAppVersion(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if v := r.Header.Get(appVersionHeader); v != "" && r.URL.Path != "/mac/version" && r.URL.Path != "/healthz" {

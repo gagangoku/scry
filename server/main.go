@@ -1,8 +1,13 @@
-// scry server: Google sign-in, per-user projects and ingest tokens, a 50 MB
-// per-user spool that the Scry Mac app drains (and that is deleted once
-// synced), metering against a 20 MB free allowance plus a monthly Stripe
-// subscription at $10 per GB, and the public landing page and plugin. Sessions are
-// searched only in the Mac app; the server has no search or session views.
+// The scry server. It has:
+//   - Google sign-in;
+//   - projects and ingest tokens for each user;
+//   - a spool of at most 50 MB for each user. The Scry Mac app syncs the
+//     spool, and then the server deletes the synced lines;
+//   - usage limits: 20 MB free, plus a monthly Stripe subscription at $10
+//     for each GB;
+//   - the public pages (landing page, account page, blog) and the plugin.
+//
+// Only the Mac app can search and show sessions. The server cannot.
 //
 // Environment:
 //
@@ -60,7 +65,7 @@ func envInt(k string, def int) int {
 	return def
 }
 
-// findDir answers name, or ../name when run from server/ (go run .).
+// findDir returns name, or ../name when you run the server from server/ (go run .).
 func findDir(name string) string {
 	if _, err := os.Stat(name); err != nil {
 		if _, err := os.Stat(filepath.Join("..", name)); err == nil {
@@ -71,8 +76,8 @@ func findDir(name string) string {
 }
 
 func main() {
-	// scry-server backup <db> <copy>: a consistent copy of a live database
-	// (the backup CronJob runs this next to the server; see deploy/).
+	// scry-server backup <db> <copy>: makes a consistent copy of a database
+	// that is in use. The backup CronJob runs it (see deploy/).
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		if len(os.Args) != 4 {
 			log.Fatal("usage: scry-server backup <scry.db> <copy.db>")
@@ -117,7 +122,8 @@ func main() {
 		Google: &GoogleVerifier{CertsURL: env("SCRY_GOOGLE_CERTS_URL", googleCertsURL), Client: httpClient},
 	}
 	cfg.Google.ClientIDs = cfg.ClientIDs
-	// The minimum app version: LaunchDarkly when configured, else the env.
+	// The minimum app version: from LaunchDarkly if it is configured, or else
+	// from the environment.
 	if key := os.Getenv("LAUNCHDARKLY_SDK_KEY"); key != "" && os.Getenv("SCRY_MAC_MIN_VERSION") == "" {
 		ldMin, err := NewLDMinVersion(key, 5*time.Second)
 		if err != nil {
@@ -139,8 +145,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("scry: %v", err)
 	}
-	// No HOST: every interface, IPv4 and IPv6, so http://localhost works
-	// whether the client resolves it to 127.0.0.1 or ::1 (macOS tries both).
+	// Without HOST, listen on all interfaces, IPv4 and IPv6. Thus
+	// http://localhost works when the client uses 127.0.0.1 or ::1 (macOS
+	// tries both).
 	addr := net.JoinHostPort(os.Getenv("HOST"), env("PORT", "9999"))
 	hs := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {

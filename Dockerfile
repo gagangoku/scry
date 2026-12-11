@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
 # The scry server (Go, server/): sign-in, projects and tokens, ingest into a
-# per-user spool that the Mac app drains, billing, and the public pages and
-# plugin. A static binary on distroless: no shell, no Node. SQLite is the
-# pure-Go modernc.org/sqlite, so no cgo is needed.
+# spool for each user that the Mac app syncs, billing, the public pages and
+# the plugin. A static binary on distroless: no shell and no Node. SQLite is
+# modernc.org/sqlite (pure Go), so cgo is not necessary.
 #
 # docker build -t scry .
 # docker run -p 9999:9999 -v scry-data:/data -e SCRY_GOOGLE_CLIENT_ID=... scry

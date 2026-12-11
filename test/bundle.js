@@ -80,7 +80,7 @@ async function until(fn, what, ms = 5000) {
 
   // What goes in: the app's code, not the loader.
   const files = b.collectBundleFiles(ROOT).map((e) => e.name);
-  for (const f of ['app.js', 'package.json', 'lib/bundle.js', 'lib/update.js', 'public/app.html', 'claude-chat-logger/.claude-plugin/plugin.json']) {
+  for (const f of ['app.js', 'package.json', 'lib/bundle.js', 'lib/update.js', 'public/app.html', 'lib/agents.js']) {
     assert.ok(files.includes(f), `bundle has ${f}`);
   }
   assert.ok(!files.includes('main.js'), 'the loader stays in the shell');
@@ -136,7 +136,7 @@ async function until(fn, what, ms = 5000) {
   assert.strictEqual(dir, path.join(bundlesDir, '1.2.0'));
   assert.strictEqual(fs.readFileSync(path.join(dir, 'lib', 'bundle.js'), 'utf8'), fs.readFileSync(path.join(ROOT, 'lib', 'bundle.js'), 'utf8'));
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version, '1.2.0');
-  assert.ok(fs.statSync(path.join(dir, 'claude-chat-logger', 'setup.sh')).mode & 0o100, 'setup.sh stays executable');
+  assert.strictEqual(fs.statSync(path.join(dir, 'lib', 'bundle.js')).mode & 0o111, 0, 'plain files stay non-executable');
   // The bundle resolves npm dependencies through the shell's node_modules,
   // relinked when the app moves.
   const nm1 = path.join(tmp, 'app1', 'node_modules');

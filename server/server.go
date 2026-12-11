@@ -39,8 +39,8 @@ type Config struct {
 	ClientIDs     []string
 	AdminEmails   map[string]bool
 	PublicURL     string
-	FreeBytes     int64 // metered allowance before paying (20 MB)
-	SpoolBytes    int64 // unsynced data held per user (50 MB)
+	FreeBytes     int64 // free allowance (20 MB)
+	SpoolBytes    int64 // maximum unsynced data for each user (50 MB)
 	PricePerGBUSD int
 	LongPoll      time.Duration
 	Build         map[string]any
@@ -186,8 +186,9 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// readJSON decodes a JSON body of at most 64 KB. It insists on
-// application/json, so a cross-site HTML form cannot post to cookie routes.
+// readJSON decodes a JSON body of 64 KB or less. It accepts only
+// application/json, so an HTML form on a different site cannot send a
+// request to routes that use the cookie.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mt != "application/json" {
@@ -241,15 +242,15 @@ func (s *Server) baseURL(r *http.Request) string {
 
 func (s *Server) isAdmin(u *User) bool { return u != nil && s.cfg.AdminEmails[u.Email] }
 
-// allowance is what a user may have synced in total: the free bytes, admin
-// grants, and the GB of a subscription in good standing.
+// allowance is the total data that a user can sync: the free bytes, admin
+// grants, and the GB of an active subscription.
 func (s *Server) allowance(u *User) int64 {
 	return s.cfg.FreeBytes + u.GrantedBytes + u.Subscription.ActiveGB()*GB
 }
 
 // viewer finds the signed-in user from the session cookie (browser) or a
-// device token (Authorization: Bearer scryd_..., the Mac app). Call with the
-// store lock held.
+// device token (Authorization: Bearer scryd_..., the Mac app). Hold the
+// store lock when you call it.
 func (s *Server) viewerLocked(r *http.Request) *User {
 	token := ""
 	if a := r.Header.Get("Authorization"); strings.HasPrefix(a, "Bearer "+deviceTokenPfx) {
@@ -269,8 +270,8 @@ func (s *Server) viewerLocked(r *http.Request) *User {
 
 type userHandler func(w http.ResponseWriter, r *http.Request, u *User)
 
-// withUser answers 401 without a signed-in user. Handlers get the user
-// without the store lock held and take it themselves.
+// withUser sends 401 when no user is signed in. Handlers get the user
+// without the store lock, and they lock the store when necessary.
 func (s *Server) withUser(h userHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.store.mu.Lock()
@@ -321,9 +322,9 @@ func (s *Server) pricing() map[string]any {
 	}
 }
 
-// POST /auth/google {credential, device?}: a browser gets a cookie; with
-// `device` (the Mac app's name for itself) the answer carries a device token
-// for Authorization: Bearer instead.
+// POST /auth/google {credential, device?}: a browser gets a cookie. With
+// `device` (the name of the Mac), the response has a device token for
+// Authorization: Bearer, and no cookie.
 func (s *Server) handleGoogle(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Credential string `json:"credential"`
@@ -373,7 +374,7 @@ func (s *Server) handleGoogle(w http.ResponseWriter, r *http.Request) {
 	if device != "" {
 		sess.ExpiresAt = now.Add(deviceTokenTTL)
 	}
-	// The user row first: the session refers to it.
+	// Save the user row first, because the session refers to it.
 	err = s.store.saveUserLocked(u)
 	if err == nil {
 		err = s.store.addSessionLocked(hashToken(token), sess)
@@ -415,7 +416,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// describeLocked is what /me answers. Call with the store lock held.
+// describeLocked is the response of /me. Hold the store lock when you call it.
 func (s *Server) describeLocked(u *User) map[string]any {
 	admin := s.isAdmin(u)
 	var allowance any = s.allowance(u)
@@ -496,19 +497,19 @@ func validProjectName(name string) (string, error) {
 	return clean, nil
 }
 
-// fromApp reports whether a request is the Mac app's (device token). Only
-// the app may create projects and issue tokens: the web lists them.
+// fromApp returns true if the request is from the Mac app (device token).
+// Only the app can create projects and tokens. The web page only lists them.
 func fromApp(r *http.Request) bool {
 	return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+deviceTokenPfx)
 }
 
 const appOnlyProjects = "create projects and ingest tokens in the Scry Mac app"
 
-// A token carries the account's public key, so there is none to make before
-// the Mac app has set up the key.
+// A token contains the public key of the account. Thus the server cannot
+// make a token until the Mac app sets up the key.
 const noKeyYet = "set up end-to-end encryption first: update Scry for Mac and sign in"
 
-// Project names are per user: two users can both have "work".
+// Project names are for each user: two users can each have "work".
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, u *User) {
 	if !fromApp(r) {
 		writeErr(w, 403, appOnlyProjects)
@@ -585,10 +586,10 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, u *Us
 }
 
 // POST /projects/delete {name}: deletes a project. Its token stops working
-// at once, lines of it still waiting in the spool for the Mac are dropped,
-// and its analytics go; the Mac app deletes its local copy. Like creating,
-// only from the app, which holds the sessions. Metered usage is not refunded:
-// it counts what was ever accepted.
+// immediately. Its lines in the spool (not yet synced to the Mac) and its
+// analytics are deleted. The Mac app deletes its local copy. Only the app
+// can delete a project, because the app has the sessions. Usage does not
+// go down: it counts all data that the server accepted.
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request, u *User) {
 	if !fromApp(r) {
 		writeErr(w, 403, "delete projects in the Scry Mac app")
@@ -632,15 +633,19 @@ type spoolRecord struct {
 }
 
 // POST /ingest: JSONL lines with Authorization: Bearer <project token>.
-// Every line must be an end-to-end encrypted envelope for the account's
-// current key (crypto.go): plaintext is refused (400), and so is a line for
-// a replaced key (409). The project is the X-Project header and must be the
-// token's (400 / 403 otherwise); the session is X-Session-Id, else
-// "default". A request is all or nothing. What is metered (and counted in
-// analytics) is the size of the plaintext each envelope holds, so
-// encryption costs the user nothing.
-// 402: the user's allowance (free 20 MB + packs bought) is used up.
-// 507: the server already holds 50 MB the user's Mac has not synced.
+// Each line must be an end-to-end encrypted envelope for the current key of
+// the account (crypto.go). The server refuses plain text (400) and lines for
+// a replaced key (409).
+// The project comes from the X-Project header, or else from the `project`
+// field of the line. It must be the project of the token (400 when there is
+// no project, 403 when it is a different project). The session comes from
+// the X-Session-Id header, or else from the `sessionId` field, or else it is
+// "default". If one line is bad, the server writes no lines.
+// Usage (and analytics) counts the plain-text size in each envelope, so
+// encryption does not cost the user more.
+// 402: the user used all of the allowance (free 20 MB, admin grants and the
+// subscription).
+// 507: the server already has 50 MB that the Mac of the user did not sync.
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	s.store.mu.Lock()
@@ -777,15 +782,16 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 
 // ---------- sync (the Mac app) ----------
 
-// POST /sync/pull[?wait=<seconds>]: seals what has arrived and lists the
-// segments waiting for this user. With wait, holds the request (long poll)
-// until something arrives or the wait ends, so the app syncs within moments.
+// POST /sync/pull[?wait=<seconds>]: seals the lines that arrived and lists
+// the segments for this user. With wait, the server keeps the request open
+// (long poll) until lines arrive or the time ends. Thus the app syncs almost
+// immediately.
 //
-// Body {applied}: the highest segment id this Mac has applied. The Mac skips
-// (and acks, which deletes) any id at or below it, so the next segment is
-// numbered above it even when the server's counter is lower (the database
-// was reset or restored from a backup): otherwise new sessions would be
-// deleted here without ever reaching the Mac.
+// Body {applied}: the highest segment id that this Mac applied. The Mac
+// skips any id at or below it (and acks it, which deletes it). Thus the next
+// segment gets a higher id, also when the counter of the server is lower
+// (the database was reset or restored from a backup). If not, the server
+// would delete new sessions before they get to the Mac.
 func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, u *User) {
 	var body struct {
 		Applied int64 `json:"applied"`
@@ -832,7 +838,7 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, u *User) {
 	}
 }
 
-// GET /sync/segment?id=<n>: one sealed segment's records.
+// GET /sync/segment?id=<n>: the records of one sealed segment.
 func (s *Server) handleSegment(w http.ResponseWriter, r *http.Request, u *User) {
 	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -852,7 +858,7 @@ func (s *Server) handleSegment(w http.ResponseWriter, r *http.Request, u *User) 
 	io.Copy(w, f)
 }
 
-// POST /sync/ack {ids}: the Mac has these segments; delete them here.
+// POST /sync/ack {ids}: the Mac has these segments. Delete them here.
 func (s *Server) handleAck(w http.ResponseWriter, r *http.Request, u *User) {
 	var body struct {
 		IDs []int64 `json:"ids"`
@@ -883,10 +889,11 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request, u *User) {
 
 // ---------- billing ----------
 
-// POST /billing/storage {gb}: the monthly subscription to `gb` GB. Without a
-// subscription it answers {url} of a Stripe Checkout page; with one it
-// changes the quantity in place (prorated) and answers the new state. It
-// refuses to go below what is already synced (that would block ingest).
+// POST /billing/storage {gb}: the monthly subscription for `gb` GB. If there
+// is no subscription, it returns the {url} of a Stripe Checkout page. If
+// there is a subscription, it changes the quantity (prorated) and returns the
+// new state. It refuses a size below the data that is already synced,
+// because ingest would then stop.
 func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request, u *User) {
 	if !s.cfg.Stripe.Enabled() {
 		writeErr(w, 404, "billing is not set up on this server")
@@ -968,9 +975,10 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request, u *User) {
 	writeJSON(w, 200, map[string]string{"url": link})
 }
 
-// POST /billing/webhook: keeps subscriptions current. Events are applied
-// as absolute state, so retries are harmless, and an event older than the
-// data a user already has is ignored (Stripe does not guarantee order).
+// POST /billing/webhook: keeps subscriptions current. Each event sets the
+// full state, so a repeated event does no harm. An event that is older than
+// the data of the user is ignored, because Stripe can send events in a
+// different order.
 func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.Stripe.Enabled() {
 		http.NotFound(w, r)
@@ -1031,8 +1039,8 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 			break // older than what we have
 		}
 		next := o.toSubscription(ev.Created)
-		// An event about another subscription only replaces the current one
-		// when it is live (a new subscription after a cancelled one).
+		// An event about a different subscription replaces the current one
+		// only when it is live (a new subscription after a cancelled one).
 		if cur != nil && cur.ID != o.ID && cur.ActiveGB() > 0 && next.ActiveGB() == 0 {
 			break
 		}
@@ -1044,7 +1052,8 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		log.Printf("scry: billing: %s: %s %s %d GB", ev.Type, u.ID, next.Status, next.GB)
 	}
 	if saveErr != nil {
-		// Stripe retries non-2xx deliveries, so nothing is lost.
+		// Stripe sends the event again after a non-2xx response, so no event
+		// is lost.
 		log.Printf("scry: billing: saving %s: %v", ev.Type, saveErr)
 		writeErr(w, 500, "could not save")
 		return
@@ -1073,8 +1082,9 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request, u *Use
 	writeJSON(w, 200, out)
 }
 
-// POST /admin/users/credit {email, gb}: grant storage by hand (comps,
-// invoiced customers); it does not expire. Negative gb takes it back.
+// POST /admin/users/credit {email, gb}: gives storage by hand (free
+// accounts, customers who pay by invoice). It does not expire. A negative
+// gb removes storage.
 func (s *Server) handleAdminCredit(w http.ResponseWriter, r *http.Request, u *User) {
 	if !s.isAdmin(u) {
 		writeErr(w, 403, "admins only")
@@ -1116,8 +1126,9 @@ func (s *Server) handleAdminCredit(w http.ResponseWriter, r *http.Request, u *Us
 
 // ---------- plugin ----------
 
-// GET /plugin: claude-chat-logger/ as a tar.gz, built once. Public: cloud
-// setup scripts cannot read secrets, and the tarball is only the plugin code.
+// GET /plugin: claude-chat-logger/ as a tar.gz, made one time. No sign-in is
+// necessary: cloud setup scripts cannot read secrets, and the file contains
+// only the plugin code.
 func (s *Server) handlePlugin(w http.ResponseWriter, r *http.Request) {
 	s.pluginOnce.Do(func() { s.pluginTgz, s.pluginErr = tarGz(s.cfg.PluginDir) })
 	if s.pluginErr != nil || s.cfg.PluginDir == "" {

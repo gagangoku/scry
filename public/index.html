@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Scry: search every Claude Code session</title>
-  <meta name="description" content="Scry records every Claude Code prompt, response, thinking block and tool call across your machines and cloud sessions, syncs them to your Mac end-to-end encrypted and makes all of it searchable. First 20 MB free." />
+  <title>Scry: search every Claude Code, Codex and Antigravity session</title>
+  <meta name="description" content="Scry records every Claude Code prompt, response and thinking block across your machines and cloud sessions, syncs them to your Mac end-to-end encrypted and makes all of it searchable, alongside your OpenAI Codex and Google Antigravity sessions. First 20 MB free." />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0b0d12" />
-  <meta property="og:title" content="Scry: search every Claude Code session" />
-  <meta property="og:description" content="Every prompt, response and tool call from Claude Code, captured, synced to your Mac and searchable." />
+  <meta property="og:title" content="Scry: search every Claude Code, Codex and Antigravity session" />
+  <meta property="og:description" content="Every prompt, response and thinking block from Claude Code, Codex and Antigravity, captured and searchable on your Mac." />
   <meta property="og:image" content="https://usescry.com/apple-touch-icon.png" />
   <meta property="og:url" content="https://usescry.com/" />
   <meta property="og:type" content="website" />
@@ -276,7 +276,7 @@
     #download .sec-lede { margin-top: 14px; }
     #download .sec-lede code { font-size: .85em; background: var(--panel-2); padding: 1px 6px; border-radius: 5px; }
 
-    /* ---------- self-host ---------- */
+    /* ---------- security ---------- */
     .split { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; }
     @media (max-width: 900px) { .split { grid-template-columns: 1fr; gap: 36px; } }
     .checks { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 14px; }
@@ -320,6 +320,7 @@
     .foot-links { display: flex; gap: 20px; flex-wrap: wrap; }
     .which { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
     @media (max-width: 760px) { .which { grid-template-columns: 1fr; } }
+    .which .span { grid-column: 1 / -1; }
     .which h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .which p a { color: var(--accent); }
     .which code { background: var(--code-bg); padding: 1px 6px; border-radius: 5px; font-size: 13.5px; }
@@ -360,9 +361,9 @@
 
   <header class="hero">
     <div class="wrap">
-      <span class="pill"><b>New</b> Thinking blocks and tool calls, captured live</span>
-      <h1>Every Claude Code session.<br /><span class="grad-text">Recorded. Searchable.</span></h1>
-      <p class="lede">Scry captures every prompt, response, thinking block and tool call from Claude Code, on laptops and in cloud sessions, syncs it all to the Scry app on your Mac, and makes every word searchable there.</p>
+      <span class="pill"><b>New</b> Now with OpenAI Codex and Gemini in Antigravity</span>
+      <h1>Every coding agent session.<br /><span class="grad-text">Recorded. Searchable.</span></h1>
+      <p class="lede">Scry captures every prompt, response and thinking block from Claude Code, on laptops and in cloud sessions, syncs it all to the Scry app on your Mac, and makes every word searchable there. Your OpenAI Codex and Google Antigravity (Gemini) sessions on your Mac show up next to them.</p>
       <div class="cta-row">
         <a class="btn primary" href="/app">Get started free
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -418,6 +419,8 @@
       <div class="strip">
         <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>Claude Code CLI</span>
         <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 13 3 3 0 0 0 6 19z"/></svg>Claude Code on the web</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>OpenAI Codex</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg>Gemini in Antigravity</span>
         <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>macOS desktop app</span>
         <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 13 3 3 0 0 0 6 19z"/><path d="m9 13 2 2 4-4"/></svg>Google Drive backup</span>
       </div>
@@ -430,14 +433,14 @@
         <div class="sec-head reveal">
           <div class="eyebrow">Features</div>
           <h2>The memory your agents don't have.</h2>
-          <p class="sec-lede">Claude Code transcripts are scattered across laptops and short-lived cloud containers. Scry collects them as they happen, so nothing your team worked out with an agent gets lost.</p>
+          <p class="sec-lede">Agent transcripts are scattered across laptops, short-lived cloud containers and a different folder for every tool. Scry collects them as they happen, so nothing your team worked out with an agent gets lost.</p>
         </div>
         <div class="grid">
           <div class="card wide reveal">
             <div>
               <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
               <h3>Search across every session</h3>
-              <p>Press <code class="mono">/</code> in the Mac app and search every prompt, answer, thinking block and tool result, across one project or all of them, against a local index. Click a hit to jump straight to that line in the conversation.</p>
+              <p>Press <code class="mono">/</code> in the Mac app and search every prompt, answer, thinking block and tool result, across one project or all of them, against a local index. Claude Code, Codex and Antigravity sessions are all in the same search. Click a hit to jump straight to that line in the conversation.</p>
             </div>
             <div class="mini-search" aria-hidden="true">
               <div class="q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="mono">rate limit</span></div>
@@ -449,7 +452,7 @@
           <div class="card reveal">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
             <h3>Full-fidelity replay</h3>
-            <p>Read any session as a chat: Markdown answers, collapsible thinking, tool calls with their results, and badges on aborted or errored turns. Cloud sessions link back to claude.ai/code.</p>
+            <p>Read any session as a chat: Markdown answers, collapsible thinking, tool calls with their results, and badges on aborted or errored turns. Each session shows which agent, app and model it came from. Cloud sessions link back to claude.ai/code.</p>
           </div>
           <div class="card reveal">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></div>
@@ -475,7 +478,7 @@
         <div class="sec-head center reveal">
           <div class="eyebrow">How it works</div>
           <h2>Up and running in three steps.</h2>
-          <p class="sec-lede">Where you run Claude Code decides what you set up. No SDK, no code changes, no proxy in front of Claude.</p>
+          <p class="sec-lede">Where you run your agent decides what you set up. No SDK, no code changes, no proxy in front of Claude.</p>
         </div>
         <div class="which reveal">
           <div class="card">
@@ -487,6 +490,11 @@
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 13 3 3 0 0 0 6 19z"/></svg></div>
             <h3>Claude Code on the web <span class="chip">Plugin required</span></h3>
             <p>Cloud sessions run in short-lived containers, and their transcripts disappear with them. The Scry plugin sends each turn to Scry as it happens, and your Mac syncs it down. Follow the three steps below.</p>
+          </div>
+          <div class="card span">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg></div>
+            <h3>OpenAI Codex and Gemini in Antigravity on your Mac <span class="chip ok">No plugin needed</span></h3>
+            <p>Codex (CLI, IDE extension and app) saves its sessions in <code class="mono">~/.codex</code>, and Google Antigravity in <code class="mono">~/.gemini/antigravity</code>. The Scry Mac app reads both straight from disk, shows each session's model, and searches them with your Claude Code sessions. Just <a href="#download">install the Mac app</a>.</p>
           </div>
         </div>
         <div class="steps">
@@ -540,7 +548,7 @@
         <div class="reveal">
           <div class="eyebrow">Desktop app</div>
           <h2>Scry for your Mac.</h2>
-          <p class="sec-lede">The Mac app is where you read and search. Sign in with Google and it keeps syncing your sessions down in the background, indexes them for instant search, and backs them up to your Google Drive. It also searches the transcripts Claude Code already keeps in <code>~/.claude/projects</code>.</p>
+          <p class="sec-lede">The Mac app is where you read and search. Sign in with Google and it keeps syncing your sessions down in the background, indexes them for instant search, and backs them up to your Google Drive. It also searches the sessions your agents already keep on your Mac: Claude Code in <code>~/.claude/projects</code>, OpenAI Codex in <code>~/.codex</code> and Google Antigravity in <code>~/.gemini/antigravity</code>.</p>
           <div class="cta-row" style="justify-content:flex-start;margin-top:28px">
             <a class="btn primary" href="https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-arm64.dmg" download><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.19-1.73-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.1 8.79.73 1.06 1.6 2.25 2.74 2.21 1.1-.04 1.52-.71 2.85-.71 1.33 0 1.7.71 2.87.69 1.18-.02 1.93-1.08 2.66-2.14.84-1.23 1.18-2.42 1.2-2.48-.03-.01-2.3-.88-2.32-3.5zM14.18 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.07 1.96-.49 2.56-1.21z"/></svg>Download for Apple Silicon</a>
             <a class="btn" href="https://github.com/gagangoku/scry/releases/download/mac-latest/Scry-mac-x64.dmg" download><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.19-1.73-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.1 8.79.73 1.06 1.6 2.25 2.74 2.21 1.1-.04 1.52-.71 2.85-.71 1.33 0 1.7.71 2.87.69 1.18-.02 1.93-1.08 2.66-2.14.84-1.23 1.18-2.42 1.2-2.48-.03-.01-2.3-.88-2.32-3.5zM14.18 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.07 1.96-.49 2.56-1.21z"/></svg>Intel Mac</a>
@@ -659,11 +667,15 @@
         <div class="faq reveal">
           <details>
             <summary>What exactly does Scry capture?</summary>
-            <p>Each user prompt when it's submitted, and each agent response when the turn ends, including streamed thinking and why the turn ended (completed, aborted or errored). Subagent turns are skipped. Raw Claude Code transcript files are understood too.</p>
+            <p>Each user prompt when it's submitted, and each agent response when the turn ends, including streamed thinking and why the turn ended (completed, aborted or errored). Subagent turns are skipped. Raw Claude Code transcript files are understood too, and so are the session files that OpenAI Codex and Google Antigravity keep on your Mac.</p>
+          </details>
+          <details>
+            <summary>Which coding agents does Scry support?</summary>
+            <p>Claude Code (CLI, IDE extensions, desktop app and Claude Code on the web), OpenAI Codex (CLI, IDE extension and app) and Google Antigravity with Gemini. Each session shows which agent, app and model it came from, and one search covers all of them. Codex and Antigravity sessions are read from the Mac where you run them. Syncing them from other machines is not available yet.</p>
           </details>
           <details>
             <summary>Do I need the plugin?</summary>
-            <p>Only for Claude Code on the web. The Claude Code CLI on your Mac writes its transcripts to <code>~/.claude/projects</code>, and the Scry Mac app reads them straight from disk, so there's nothing to install. Cloud sessions run in containers that are thrown away, so the plugin sends their turns to Scry while they happen.</p>
+            <p>Only for Claude Code on the web. The Claude Code CLI on your Mac writes its transcripts to <code>~/.claude/projects</code>, Codex to <code>~/.codex</code> and Antigravity to <code>~/.gemini/antigravity</code>, and the Scry Mac app reads them straight from disk, so there's nothing to install. Cloud sessions run in containers that are thrown away, so the plugin sends their turns to Scry while they happen.</p>
           </details>
           <details>
             <summary>What happens if the Scry server is down?</summary>
@@ -694,7 +706,7 @@
         <div class="final reveal">
           <img src="/favicon.svg" alt="" />
           <h2>See what your agents have been up to.</h2>
-          <p class="sec-lede">Install the Mac app and your Claude Code CLI sessions show up right away. Add the plugin to your cloud environment and your web sessions follow.</p>
+          <p class="sec-lede">Install the Mac app and your Claude Code, Codex and Antigravity sessions show up right away. Add the plugin to your cloud environment and your web sessions follow.</p>
           <div class="cta-row">
             <a class="btn primary" href="/app">Get started free
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -724,7 +736,7 @@
   </footer>
 
   <script>
-    // Code samples point at the server that served this page.
+    // Code samples use the server that sent this page.
     document.querySelectorAll('[data-origin]').forEach((n) => { n.textContent = location.origin; });
 
     document.querySelectorAll('[data-copy]').forEach((b) => {
@@ -738,8 +750,8 @@
 
     const nav = document.getElementById('nav');
     const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
-    // Phone menu: the nav links drop down under the bar; any link, a tap
-    // outside or Escape closes it.
+    // Phone menu: the nav links open below the bar. A link, a tap outside the
+    // menu or Escape closes it.
     const menuBtn = document.getElementById('menu-btn');
     const setMenu = (open) => { nav.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', String(open)); };
     menuBtn.addEventListener('click', () => setMenu(!nav.classList.contains('open')));
@@ -753,7 +765,7 @@
     }, { threshold: 0.12 }) : null;
     document.querySelectorAll('.reveal').forEach((n) => (io ? io.observe(n) : n.classList.add('in')));
 
-    // Type a few queries into the mock search box.
+    // Type some queries into the example search box.
     const typed = document.getElementById('typed');
     const queries = ['exponential jitter', 'why did the deploy fail', 'migration rollback'];
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;

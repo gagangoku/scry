@@ -6,7 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/e2e.js && node test/smoke.js && node test/index.js && node test/smart.js && node test/cloud.js && node test/bundle.js",
+    "test": "node test/e2e.js && node test/smoke.js && node test/agents.js && node test/index.js && node test/smart.js && node test/cloud.js && node test/bundle.js",
     "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
     "fetch-model": "node scripts/fetch-model.js"
   },
@@ -24,7 +24,6 @@
       "build-info.json",
       "lib/**",
       "public/**",
-      "claude-chat-logger/**",
       "!node_modules/onnxruntime-web/{lib,docs}/**",
       "!node_modules/onnxruntime-web/dist/*.map",
       "!node_modules/onnxruntime-web/dist/ort.{all,webgl,webgpu,jspi,bundle,wasm,min,mjs,js}*",

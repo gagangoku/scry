@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0f1115" />
   <script>
-    // Appearance (system, light, dark) before the first paint, so there is no flash.
+    // Set the appearance (system, light, dark) before the first paint, so the page does not flash.
     try {
       const t = localStorage.getItem('scry.theme');
       if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
@@ -164,6 +164,13 @@
     .sess .repos { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; min-width: 0; }
     .sess .repos .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chip.warn { background: rgba(240,163,94,.15); color: var(--warn); }
+    /* Origin: the agent and the vendor of its model, the client, the environment. */
+    .chip.origin { background: var(--panel-2); color: var(--muted); font-weight: 500; }
+    .chip.origin.agent::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; background: var(--prov, var(--accent)); }
+    .prov-anthropic { --prov: #d97757; }
+    .prov-openai { --prov: #10a37f; }
+    .prov-google { --prov: #4285f4; }
+    .sess .origin-row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 
     #content { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     .empty {
@@ -196,6 +203,7 @@
       font-size: 12px; font-weight: 700; margin-top: 2px;
     }
     .msg.agent .avatar { background: radial-gradient(circle at 35% 30%, #c9d4ff, var(--accent) 50%, var(--accent-2)); color: #fff; }
+    .msg.agent .avatar[class*="prov-"] { background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.55), var(--prov) 55%); font-size: 11px; }
     .msg.user .avatar { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
     .stack { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(760px, 85%); }
     .msg.user .stack { align-items: flex-end; }
@@ -261,7 +269,8 @@
     .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
     .understood .chip { font-weight: 500; }
     .results-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
-    .results-note .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+    .mode-banner { font-size: 12px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin: 0 0 12px; }
+    .results-note .linkish, .mode-banner .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
     /* Smart search set-up: header chip and dialog */
     .smart-chip {
       display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; flex: none;
@@ -342,6 +351,16 @@
     .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
     .seg button { flex: 1; border: 0; background: none; padding: 5px 6px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
     .seg button[aria-pressed="true"] { background: var(--active); color: var(--text); font-weight: 550; }
+    .menu-group + .menu-group { border-top: 0; margin-top: -4px; }
+    /* Transcript mode "normal" hides thinking, tool calls, tool results and raw
+       events; "verbose" shows every line. A search hit on a hidden line is
+       revealed (.reveal) so the jump still lands on it. */
+    body.transcript-normal .thread details.thinking,
+    body.transcript-normal .thread details.tool,
+    body.transcript-normal .thread .event-row:not(.reveal),
+    body.transcript-normal .thread .msg.quiet:not(.reveal) { display: none; }
+    body.transcript-normal .thread .reveal details.thinking,
+    body.transcript-normal .thread .reveal details.tool { display: block; }
     /* Analytics */
     .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
@@ -487,6 +506,13 @@
             <button type="button" data-theme-choice="dark">Dark</button>
           </div>
         </div>
+        <div class="menu-group" role="group" aria-label="Transcript mode">
+          <div class="menu-label">Transcript mode</div>
+          <div class="seg" id="transcript-seg">
+            <button type="button" data-transcript-choice="normal" title="Messages only: hides thinking, tool calls and events, and search matches only prompts and answers">Normal</button>
+            <button type="button" data-transcript-choice="verbose" title="Shows every line of the log">Verbose</button>
+          </div>
+        </div>
         <button class="menu-item" type="button" role="menuitem" id="menu-smart">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Smart search</button>
         <button class="menu-item" type="button" role="menuitem" id="menu-about">
@@ -511,9 +537,9 @@
   <dialog id="dlg"></dialog>
 
   <script>
-    // The UI always talks HTTP to the Mac app's own local server (main.js
-    // loads this page from it; lib/core.js serves it).
-    // `project` null means every project; '' means legacy files with no project.
+    // This page sends HTTP requests to the local server of the Mac app
+    // (lib/core.js). main.js loads the page from that server.
+    // `project` null means all projects. '' means old files with no project.
     const getJson = async (p) => {
       const res = await fetch(p);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -527,13 +553,12 @@
       if (!res.ok) return { error: data.error || `HTTP ${res.status}` };
       return data;
     };
-    // createProject / rotateToken answer { name, token, createdAt } or { error }.
-    // In the desktop app, projects and tokens live on the scry server
-    // (https://usescry.com): Claude sessions in the cloud cannot reach this
-    // machine's 127.0.0.1, so a signed-out user is asked to sign in first.
-    // Elsewhere (a self-hosted node server) they are local ingest projects.
-    async function viaCloud(cloudPath, localPath, body) {
-      if (!cloud) return postJson(localPath, body);
+    // createProject and rotateToken return { name, token, createdAt } or
+    // { error }. Projects and tokens are on the scry server, because Claude
+    // sessions in the cloud cannot get to 127.0.0.1 on this computer. If the
+    // user is signed out, the app asks the user to sign in first.
+    async function viaCloud(cloudPath, body) {
+      if (!cloud) return { error: 'Scry is still starting. Try again.' };
       if (!cloud.configured) return { error: 'This build of Scry has no Google sign-in, so it cannot create projects on the scry server. Download the latest Scry from usescry.com.' };
       if (!cloud.signedIn) await signIn();
       if (cloudOn()) return postJson(cloudPath, body);
@@ -541,16 +566,17 @@
     }
     const scry = {
       projects: () => getJson('projects'),
-      createProject: (name) => viaCloud('cloud/create-project', 'projects', { name }),
-      rotateToken: (name) => viaCloud('cloud/token', 'projects/token', { name }),
-      deleteProject: (name) => viaCloud('cloud/delete-project', 'projects/delete', { name }),
+      createProject: (name) => viaCloud('cloud/create-project', { name }),
+      rotateToken: (name) => viaCloud('cloud/token', { name }),
+      deleteProject: (name) => viaCloud('cloud/delete-project', { name }),
       archive: (project, id, archived) => postJson('sessions/archive', { project, id, archived }),
       sessions: (project, archived = false) => getJson('sessions?' + projParam(project) + (archived ? '&archived=1' : '')),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
-      search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
-      smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
+      // In normal transcript mode, search matches only prompts and answers.
+      search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}${chatParam()}`),
+      smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}${chatParam()}`),
       smartStatus: () => getJson('smart/status'),
-      // Both answer the status, or throw.
+      // Both return the status, or throw an error.
       smartSetup: () => postJson('smart/setup', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
       smartCancel: () => postJson('smart/cancel', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
     };
@@ -680,7 +706,8 @@
     let projectsInfo = [];
     async function loadProjects(select) {
       try { projectsInfo = await scry.projects(); } catch (_) { /* keep previous */ }
-      // Server projects: listed (with their tokens) even before any session synced.
+      // Add the projects on the server, with their token details. A project
+      // shows before any of its sessions sync.
       if (cloudOn()) {
         try {
           const remote = await postJson('cloud/projects', {});
@@ -712,8 +739,9 @@
       $('delete-project').hidden = !p || Boolean(info && info.local);
     }
 
-    // A dialog asking to confirm `action`; resolves true when confirmed.
-    // With `typeToConfirm`, the button only works once that text is typed.
+    // A dialog that asks the user to confirm `action`. Resolves true when the
+    // user confirms. With `typeToConfirm`, the button works only after the
+    // user types that text.
     function confirmDialog({ title, body, action, danger = false, typeToConfirm = null, run }) {
       const err = el('div', { className: 'error' });
       const input = typeToConfirm ? el('input', { autocomplete: 'off', spellcheck: false, placeholder: typeToConfirm }) : null;
@@ -787,7 +815,7 @@
           const r = await scry.archive(s.project, s.id, archive);
           if (r.error) return r;
           await loadSessions();
-          // Archived: back to the list it left. Unarchived: stay on it.
+          // After archive, go back to the list. After restore, stay on the session.
           if (archive) setHash({});
           route();
           return r;
@@ -797,8 +825,8 @@
 
     // ---------- project dialog ----------
     const dlg = $('dlg');
-    const localIngestUrl = new URL('ingest', location.href).href;
-    const ingestUrlFor = () => (cloudOn() ? `${cloud.serverUrl}/ingest` : localIngestUrl);
+    // Tokens come only from the scry server, so cloud is set here.
+    const ingestUrlFor = () => `${cloud.serverUrl}/ingest`;
 
     function copyButton(text, label = 'Copy') {
       const b = el('button', {
@@ -898,10 +926,10 @@
     }
 
     // ---------- session list ----------
-    // Re-renders only when the list changed, so the 5-second refresh does
-    // not disturb hover or scroll. Throws on failure (for the status).
+    // Renders the list again only when it changed. Thus the 5-second refresh
+    // does not change hover or scroll. Throws an error on failure (for the status).
     let sessionsSig = '';
-    // The sidebar lists archived sessions instead of the others.
+    // When true, the sidebar shows only the archived sessions.
     let showArchived = false;
     function setShowArchived(on) {
       showArchived = on;
@@ -931,11 +959,11 @@
     }
 
     // ---------- git repos ----------
-    // A session's repos: [{ name: 'owner/repo', url, branch? }].
+    // The repos of a session: [{ name: 'owner/repo', url, branch? }].
     function repoSearchText(s) {
       return (s.repos || []).map((r) => r.name + ' ' + (r.branch || '')).join(' ');
     }
-    // The repo's page, at the branch on GitHub.
+    // The page of the repo on GitHub, at the branch.
     function repoHref(r) {
       if (!/^https:\/\//.test(r.url)) return null;
       if (r.branch && /^https:\/\/github\.com\//.test(r.url)) {
@@ -943,8 +971,8 @@
       }
       return r.url;
     }
-    // A chip naming the repo (and branch). As a link in the session header; as
-    // plain text in the sidebar, where the whole row is a button.
+    // A chip with the repo (and branch) name. It is a link in the session
+    // header. It is plain text in the sidebar, because all of the row is a button.
     function repoChip(r, link) {
       const label = '⎇ ' + r.name + (r.branch ? ' @ ' + r.branch : '');
       const title = r.url + (r.branch ? `\nBranch ${r.branch}` : '');
@@ -954,10 +982,57 @@
         : el('span', { className: 'chip repo mono', title }, label);
     }
 
+    // ---------- origin: agent, model vendor, client, environment ----------
+    // s.origin (lib/agents.js): { agent, provider, client, environment, model, version, entrypoint }.
+    const AGENTS = {
+      'claude-code': { label: 'Claude Code', who: 'Claude', avatar: 'CC' },
+      codex: { label: 'Codex', who: 'Codex', avatar: 'CX' },
+      antigravity: { label: 'Antigravity', who: 'Gemini', avatar: 'AG' },
+    };
+    const PROVIDERS = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
+    const CLIENTS = { cli: 'CLI', desktop: 'App', ide: 'IDE', web: 'Web', sdk: 'SDK', ci: 'CI' };
+    const ENVIRONMENTS = { local: 'Local', remote: 'Cloud' };
+    const agentInfo = (o) => AGENTS[o && o.agent] || { label: (o && o.agent) || 'Agent', who: 'Agent', avatar: 'AI' };
+    const provClass = (o) => (o && o.provider && PROVIDERS[o.provider] ? ' prov-' + o.provider : '');
+    // The words that the sidebar filter matches, for example "codex openai app local gpt-5".
+    function originSearchText(s) {
+      const o = s.origin || {};
+      return [agentInfo(o).label, o.agent, o.provider, PROVIDERS[o.provider], o.client, CLIENTS[o.client],
+        o.environment, ENVIRONMENTS[o.environment], o.environment === 'remote' ? 'remote cloud web' : '', o.model, o.entrypoint]
+        .filter(Boolean).join(' ');
+    }
+    function originTitle(o) {
+      if (!o) return '';
+      return [
+        `Agent: ${agentInfo(o).label}${o.version ? ' ' + o.version : ''}`,
+        o.provider ? `Model provider: ${PROVIDERS[o.provider] || o.provider}` : null,
+        o.model ? `Model: ${o.model}` : null,
+        o.client ? `Client: ${CLIENTS[o.client] || o.client}${o.entrypoint ? ` (${o.entrypoint})` : ''}` : null,
+        o.environment ? `Environment: ${ENVIRONMENTS[o.environment] || o.environment}` : null,
+      ].filter(Boolean).join('\n');
+    }
+    // One chip for the sidebar ("Codex · App", "Claude Code · Web ☁"), or the
+    // chips of the session header (agent, client, environment, model).
+    function originChips(o, full) {
+      if (!o || !o.agent) return [];
+      const title = originTitle(o);
+      const client = o.client ? CLIENTS[o.client] || o.client : null;
+      if (!full) {
+        return [el('span', { className: 'chip origin agent' + provClass(o), title },
+          agentInfo(o).label, client ? ' · ' + client : '', o.environment === 'remote' ? ' ☁' : '')];
+      }
+      return [
+        el('span', { className: 'chip origin agent' + provClass(o), title }, agentInfo(o).label),
+        client ? el('span', { className: 'chip origin', title }, client) : null,
+        o.environment ? el('span', { className: 'chip origin', title }, o.environment === 'remote' ? '☁ Cloud' : '💻 Local') : null,
+        o.model ? el('span', { className: 'chip origin mono', title }, o.model) : null,
+      ].filter(Boolean);
+    }
+
     function renderList() {
       const f = filterInput.value.trim().toLowerCase();
       const shown = f
-        ? sessions.filter((s) => (s.title + ' ' + s.id + ' ' + s.project + ' ' + repoSearchText(s)).toLowerCase().includes(f))
+        ? sessions.filter((s) => (s.title + ' ' + s.id + ' ' + s.project + ' ' + repoSearchText(s) + ' ' + originSearchText(s)).toLowerCase().includes(f))
         : sessions;
       $('count').textContent = sessions.length ? (f ? `${shown.length} of ${sessions.length}` : `${sessions.length}`) : '';
       listEl.innerHTML = '';
@@ -976,6 +1051,7 @@
         },
           el('div', { className: 'title' }, s.title || s.id),
           el('div', { className: 'id mono' }, showProject ? [projectChip(s.project), ' '] : null, s.title ? s.id : ''),
+          s.origin ? el('div', { className: 'origin-row' }, originChips(s.origin, false)) : null,
           (s.repos && s.repos.length) ? el('div', { className: 'repos' }, s.repos.map((r) => repoChip(r, false))) : null,
           el('div', { className: 'times' },
             el('span', {}, 'Created ', fmtShort(s.createdAt)),
@@ -986,7 +1062,7 @@
     }
 
     // ---------- cloud: account, sync, storage, backup ----------
-    // GET /cloud/status, only in the desktop app (null elsewhere).
+    // GET /cloud/status. null until the first response.
     let cloud = null;
     const cloudOn = () => Boolean(cloud && cloud.signedIn);
     function fmtBytes(n) {
@@ -1015,8 +1091,8 @@
       'needs-key': 'Paused: enter your recovery code to unlock your sessions',
     }[s.state] || s.state);
 
-    // rerender: refresh an open account dialog too (after an action, not on
-    // the timer, which would reset what the user is typing).
+    // rerender: also refresh an open account dialog (after an action, but not
+    // on the timer, because that would remove what the user is typing).
     async function loadCloud(rerender = false) {
       try {
         const res = await fetch('cloud/status');
@@ -1028,9 +1104,10 @@
     }
 
     // ---------- end-to-end encryption: the recovery code ----------
-    // Sessions are encrypted on the sending machine and only this app has the
-    // key. The recovery code unlocks the key on a new Mac (or after Scry's
-    // app data is gone); it is shown once, when the key or a new code is made.
+    // Sessions are encrypted on the computer that sends them, and only this
+    // app has the key. The recovery code gives the key to a new Mac (or to
+    // this Mac after the app data of Scry is deleted). The app shows the code
+    // one time, when it makes the key or a new code.
     const enc = () => (cloudOn() && cloud.encryption) || null;
     function promptEncryption() {
       const e = enc();
@@ -1169,10 +1246,10 @@
       route();
     }
 
-    // The server's update policy (cloud.update): required blocks the app,
-    // available shows a banner until dismissed for that version. When the
-    // update comes as a code bundle (u.hot), it downloads by itself and a
-    // restart installs it; otherwise it is a DMG to download.
+    // The update policy of the server (cloud.update). "required" blocks the
+    // app. "available" shows a banner until the user closes it for that version.
+    // When the update comes as a code bundle (u.hot), it downloads by itself
+    // and a restart installs it. Otherwise it is a DMG to download.
     function renderUpdate() {
       const u = cloud && cloud.update;
       const hot = (u && u.hot) || {};
@@ -1287,7 +1364,7 @@
       }
     }
 
-    // The last action's error, shown when the dialog re-renders.
+    // The error of the last action. The dialog shows it when it renders again.
     let accountError = '';
     function accountDialog() {
       if (!cloudOn()) return;
@@ -1431,12 +1508,12 @@
     }
 
     // ---------- smart search set-up ----------
-    // The model is not in the app: the user sets smart search up once, which
-    // downloads it (about 34 MB) and then reads every session in the
-    // background. GET /smart/status: { phase: off | downloading | indexing |
-    // ready | error, error, download: { received, total }, sessions, chunks,
-    // embedded }. The header chip shows progress and opens the dialog; it
-    // hides once ready.
+    // The model is not in the app. The user sets up smart search one time.
+    // This downloads the model (about 34 MB) and then reads all sessions in
+    // the background. GET /smart/status: { phase: off | downloading |
+    // indexing | ready | error, error, download: { received, total },
+    // sessions, chunks, embedded }. The header chip shows the progress and
+    // opens the dialog. It is hidden when smart search is ready.
     let smartStatus = null;
     const smartPct = (a, b) => Math.min(100, Math.floor((100 * a) / Math.max(1, b)));
     const mb = (n) => (n / 1e6).toFixed(1);
@@ -1558,7 +1635,7 @@
       openDialog(...parts);
       dlg.dataset.kind = 'smart';
     }
-    // Updates every second while open.
+    // Updates every second while it is open.
     let smartPoll = null;
     async function smartDialog() {
       if (!smartStatus) await loadSmartStatus();
@@ -1627,9 +1704,14 @@
           ts ? el('div', { className: 'meta', title: fmtFull(ts) }, fmtTime(ts)) : null,
         ));
     }
+    // The origin of the open session: its agent's avatar.
+    let viewOrigin = null;
     function agentMsg(parts, ts, line, badge) {
-      return el('div', { className: 'msg agent', dataset: { line } },
-        el('div', { className: 'avatar' }, 'AI'),
+      const a = agentInfo(viewOrigin);
+      // Quiet: only thinking and tool blocks, which normal mode hides.
+      const quiet = parts.every((p) => p && p.tagName === 'DETAILS');
+      return el('div', { className: 'msg agent' + (quiet ? ' quiet' : ''), dataset: { line } },
+        el('div', { className: 'avatar' + provClass(viewOrigin), title: originTitle(viewOrigin) || null }, viewOrigin ? a.avatar : 'AI'),
         el('div', { className: 'stack' },
           ...parts,
           (ts || badge) ? el('div', { className: 'meta' },
@@ -1644,9 +1726,9 @@
     const toolResultBlock = (b) => detailsBlock('tool', ['↩ ', b.is_error ? 'Tool error' : 'Tool result'],
       el('pre', {}, typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c) => c.text || stringify(c)).join('\n') : stringify(b.content)));
 
-    // One rendered row (or null) per stored line. Understands the chat-logger
-    // format ({kind: prompt|response}) and raw Claude Code transcript lines
-    // ({type: user|assistant, message}); anything else shows as a raw event.
+    // One rendered row (or null) for each line. Reads the chat-logger format
+    // ({kind: prompt|response}) and Claude Code transcript lines
+    // ({type: user|assistant, message}). Other lines show as raw events.
     function renderLine({ line, data, raw }) {
       if (data === undefined) {
         return el('div', { className: 'event-row', dataset: { line } },
@@ -1690,11 +1772,12 @@
     }
 
     let loadSeq = 0;
-    // The open session, for incremental refresh (null when none is open).
+    // The open session, to add new lines on refresh (null when no session is open).
     let openView = null;
 
-    // Appends lines written since the open session was shown. Stays at the
-    // bottom if the reader was there; otherwise leaves the scroll alone.
+    // Adds the lines that were written after the open session was shown. If
+    // the user was at the bottom, it stays at the bottom. If not, the scroll
+    // position does not change.
     async function refreshOpenSession() {
       const v = openView;
       if (!v || !current || current.id !== v.id || current.project !== v.project || !document.body.contains(v.thread)) return;
@@ -1745,6 +1828,7 @@
         content.append(el('div', { className: 'placeholder' }, 'Session not found.'));
         return;
       }
+      viewOrigin = s.origin || null;
 
       const backBtn = el('button', { className: 'icon-btn back', onclick: () => { setHash({}); route(); } }, '← Back');
       const copyBtn = el('button', {
@@ -1754,7 +1838,7 @@
           setTimeout(() => { copyBtn.textContent = 'Copy id'; }, 1200);
         },
       }, 'Copy id');
-      // Cloud sessions link to their claude.ai web chat.
+      // Cloud sessions link to their web chat on claude.ai.
       const webBtn = s.webUrl ? el('a', {
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
         title: 'Open this session’s chat on claude.ai',
@@ -1773,6 +1857,7 @@
           el('div', { className: 'sub' },
             projectChip(s.project),
             s.archivedAt ? el('span', { className: 'chip warn', title: `Archived ${fmtFull(s.archivedAt)}` }, 'Archived') : null,
+            ...originChips(s.origin, true),
             ...(s.repos || []).map((r) => repoChip(r, true)),
             el('span', { className: 'mono' }, s.id),
             el('span', { title: fmtFull(s.createdAt) }, 'Created ', fmtFull(s.createdAt)),
@@ -1799,12 +1884,19 @@
       if (!s.lines.length) thread.append(el('div', { className: 'placeholder', id: 'empty-session' }, 'This session is empty.'));
       const scroller = el('div', { id: 'scroller' }, thread);
       content.append(scroller);
-      // For the 5-second refresh: what is shown, so only new lines are added.
+      // For the 5-second refresh: the shown lines, so only new lines are added.
       openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
 
       requestAnimationFrame(() => {
-        const target = highlightLine ? thread.querySelector(`[data-line="${highlightLine}"]`) : null;
+        // A hit can be on a line that the viewer hides (for example context
+        // that Codex adds to a turn). Then use the next line that is shown.
+        const target = highlightLine
+          ? thread.querySelector(`[data-line="${highlightLine}"]`) ||
+            [...thread.querySelectorAll('[data-line]')].find((n) => Number(n.dataset.line) >= Number(highlightLine))
+          : null;
         scroller.style.scrollBehavior = 'auto';
+        // Normal transcript mode may hide the hit: show that one line.
+        if (target && !target.offsetParent) target.classList.add('reveal');
         if (target) {
           target.scrollIntoView({ block: 'center' });
           target.classList.add('highlight');
@@ -1831,8 +1923,8 @@
       return frag;
     }
 
-    // Smart (natural language, the default) or exact (substring) search;
-    // remembered, and in the URL as m=exact.
+    // Smart search (natural language, the default) or exact search
+    // (substring). The app remembers the choice. Exact search is m=exact in the URL.
     let searchMode = store.get('scry.searchMode') === 'exact' ? 'exact' : 'smart';
     function setMode(mode, remember = true) {
       searchMode = mode;
@@ -1849,7 +1941,7 @@
       return searchMode === 'smart' ? showSmartSearch(query) : showExactSearch(query);
     }
 
-    // Words of the understood topic, to highlight in snippets.
+    // The words of the topic, to highlight in snippets.
     function highlightWords(text, words) {
       const frag = document.createDocumentFragment();
       const ws = words.filter((w) => w.length > 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -1864,7 +1956,7 @@
       return frag;
     }
 
-    // When a session was active (the part that fits the query's times).
+    // When a session was active (the part that agrees with the times of the query).
     function fmtSpan(from, to) {
       if (!from) return '';
       const a = new Date(from);
@@ -1882,22 +1974,23 @@
       renderList();
       const seq = ++searchSeq;
       content.innerHTML = '';
-      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      const head = el('div', { className: 'results-head' }, 'Searching…');
+      const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
       content.append(el('div', { id: 'scroller' }, wrap));
       let r;
       try {
         r = await scry.smart(query, selectedProject());
       } catch (err) {
         if (seq !== searchSeq) return;
-        // No smart index (an old app process, or it failed): exact search.
+        // Smart search is not available (503). Use exact search.
         if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
-        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        head.textContent = `Search failed: ${err.message}`;
         return;
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
       const n = r.results.length;
-      wrap.firstChild.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
+      head.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
       const q = r.query || { topic: '', labels: [] };
       wrap.append(el('div', { className: 'understood' },
         'Looking for',
@@ -1930,6 +2023,7 @@
         },
           el('div', { className: 'loc' },
             projectChip(h.project),
+            originChips(h.origin, false),
             (h.repos || []).map((x) => repoChip(x, false)),
             el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
             el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
@@ -1937,7 +2031,7 @@
           el('div', { className: 'title' }, h.title || h.session),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
-              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : 'Claude:'),
+              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
               highlightWords(h.snippet, words))
             : null,
         ));
@@ -1950,19 +2044,20 @@
       renderList();
       const seq = ++searchSeq;
       content.innerHTML = '';
-      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      const head = el('div', { className: 'results-head' }, 'Searching…');
+      const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
       content.append(el('div', { id: 'scroller' }, wrap));
       let hits;
       try {
         hits = await scry.search(query, selectedProject());
       } catch (err) {
         if (seq !== searchSeq) return;
-        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        head.textContent = `Search failed: ${err.message}`;
         return;
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
-      wrap.firstChild.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope} (archived sessions are not searched)`;
+      head.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope} (archived sessions are not searched)`;
       for (const h of hits) {
         const linked = h.session !== undefined;
         wrap.append(el('button', {
@@ -2016,8 +2111,8 @@
       }
     });
     window.addEventListener('popstate', route);
-    // The Scry orb goes home (no session, no search) in place, without
-    // reloading the page; Back returns to where you were.
+    // The Scry orb goes to the home view (no session, no search) without a
+    // page reload. Back goes to the previous view.
     $('home').addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
@@ -2027,8 +2122,8 @@
       $('content').scrollTop = 0;
     });
     // ---------- auto refresh (every 5 seconds) ----------
-    // Session list, the open session, projects and the account, while the
-    // window is visible. The header shows what is happening.
+    // Refreshes the session list, the open session, the projects and the
+    // account while the window is visible. The header shows the refresh.
     const REFRESH_MS = 5000;
     const refresh = { state: 'idle', at: null, error: null, running: false };
     function renderRefresh() {
@@ -2056,8 +2151,8 @@
         refresh.state = 'error';
         refresh.error = err.message;
       } finally {
-        // Stop only when the current turn completes: every spin is at least
-        // one whole turn (half a second) and ends upright, never cut off.
+        // Stop only at the end of the current turn. Each spin is at least one
+        // full turn (half a second) and ends upright.
         const svg = $('refresh').querySelector('svg');
         let done = false;
         const stop = () => {
@@ -2068,8 +2163,8 @@
           renderRefresh();
         };
         svg.addEventListener('animationiteration', stop);
-        // If animation events do not come (e.g. animations disabled), stop
-        // after the half-second minimum anyway.
+        // If no animation events come (for example, animations are off),
+        // stop after half a second.
         setTimeout(stop, Math.max(0, 500 - (Date.now() - started)) + 600);
       }
     }
@@ -2077,7 +2172,7 @@
     setInterval(() => {
       if (!document.hidden) refreshNow();
     }, REFRESH_MS);
-    // Projects change rarely: every 30 seconds.
+    // Projects do not change frequently: refresh every 30 seconds.
     setInterval(() => { if (!document.hidden) loadProjects(); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
 
@@ -2087,13 +2182,40 @@
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
       else delete document.documentElement.dataset.theme;
       for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme));
-      // The native window (title bar) follows in the desktop app.
+      // The native window (title bar) also changes.
       postJson('cloud/theme', { theme }).catch(() => {});
     }
     for (const b of document.querySelectorAll('[data-theme-choice]')) {
       b.addEventListener('click', () => { store.set('scry.theme', b.dataset.themeChoice); applyTheme(b.dataset.themeChoice); });
     }
     applyTheme(currentTheme());
+
+    // ---------- transcript mode ----------
+    function currentTranscript() { return store.get('scry.transcript') === 'verbose' ? 'verbose' : 'normal'; }
+    // Normal mode searches only what it shows: prompts and answers.
+    function chatParam() { return currentTranscript() === 'normal' ? '&chat=1' : ''; }
+    // Above search results in normal mode: what is searched, and a way to
+    // search everything.
+    function transcriptBanner() {
+      if (currentTranscript() !== 'normal') return null;
+      return el('div', { className: 'mode-banner' },
+        el('span', {}, 'Normal transcript mode: searching only your prompts and the AI’s answers, not thinking, tool calls or tool results. '),
+        el('button', { className: 'linkish', type: 'button', onclick: () => document.querySelector('[data-transcript-choice="verbose"]').click() }, 'Search everything (Verbose)'));
+    }
+    function applyTranscript(mode) {
+      document.body.classList.toggle('transcript-normal', mode === 'normal');
+      for (const b of document.querySelectorAll('[data-transcript-choice]')) b.setAttribute('aria-pressed', String(b.dataset.transcriptChoice === mode));
+    }
+    for (const b of document.querySelectorAll('[data-transcript-choice]')) {
+      b.addEventListener('click', () => {
+        const changed = b.dataset.transcriptChoice !== currentTranscript();
+        store.set('scry.transcript', b.dataset.transcriptChoice);
+        applyTranscript(b.dataset.transcriptChoice);
+        // The results of an open search depend on the mode.
+        if (changed && new URLSearchParams(location.hash.slice(1)).has('q')) route();
+      });
+    }
+    applyTranscript(currentTranscript());
 
     // ---------- menu ----------
     const menu = $('menu');
@@ -2170,7 +2292,7 @@
     const fmtNum = (n) => Number(n || 0).toLocaleString();
     const dayLabel = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-    // One bar per UTC day (bytes), with a per-project tooltip.
+    // One bar for each UTC day (bytes), with a tooltip for each project.
     function barChart(days, byDay) {
       const plot = el('div', { className: 'plot' });
       const yaxis = el('div', { className: 'yaxis' });
@@ -2217,7 +2339,7 @@
       dlg.addEventListener('close', () => dlg.classList.remove('wide'), { once: true });
       const parts = [el('h2', {}, 'Analytics')];
 
-      // On this Mac: every session file, synced and Claude Code's own.
+      // On this Mac: all session files, synced and from Claude Code.
       let all = [];
       try { all = await scry.sessions(null); } catch (_) { /* shown as empty */ }
       const local = new Map();
@@ -2242,7 +2364,7 @@
             el('td', { className: 'num mono' }, fmtBytes(p.bytes)), el('td', {}, p.last ? fmtRel(p.last) : '–')))))),
       ));
 
-      // Synced to the account: the server's per-project and per-day counts.
+      // Synced to the account: the counts of the server for each project and day.
       if (cloudOn()) {
         const a = await cloudAction('analytics', { days: 30 });
         if (a.error) {
@@ -2285,8 +2407,8 @@
       refresh.at = Date.now();
       refresh.state = 'ok';
       renderRefresh();
-      // First launch: offer to set smart search up, once (the header chip
-      // and the menu offer it after that).
+      // First launch: offer to set up smart search, one time. After that, the
+      // header chip and the menu offer it.
       await loadSmartStatus();
       if (smartStatus && smartStatus.phase === 'off' && !store.get('scry.smartSetupOffered')) {
         setTimeout(() => {

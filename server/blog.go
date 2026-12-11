@@ -1,8 +1,8 @@
 package main
 
-// The blog: posts are markdown files in <public>/blog/<slug>.md, served at
-// /blog/<slug> inside <public>/blog/layout.html. A post starts with front
-// matter:
+// The blog. Each post is a markdown file, <public>/blog/<slug>.md. The
+// server shows it at /blog/<slug>, in <public>/blog/layout.html. A post
+// starts with front matter:
 //
 //	---
 //	title: The page title
@@ -10,8 +10,8 @@ package main
 //	date: 2026-12-06
 //	---
 //
-// Images go in <public>/blog/img/ and are linked as /blog/img/<name>.
-// Raw HTML in a post is not rendered: keep posts plain markdown.
+// Put images in <public>/blog/img/ and link to them as /blog/img/<name>.
+// The server does not show HTML in a post. Use only markdown.
 
 import (
 	"bytes"
@@ -43,7 +43,7 @@ type blogPost struct {
 	Content                        template.HTML
 }
 
-// readBlogPost reads and renders one post; ok is false when there is none.
+// readBlogPost reads and renders one post. ok is false when there is no post.
 func (s *Server) readBlogPost(slug string) (p blogPost, ok bool, err error) {
 	if !blogSlug.MatchString(slug) {
 		return p, false, nil
@@ -115,7 +115,7 @@ func (s *Server) handleBlogPost(w http.ResponseWriter, r *http.Request) {
 	s.renderBlog(w, map[string]any{"Post": p})
 }
 
-// The index lists every post, newest first.
+// The index lists all posts, newest first.
 func (s *Server) handleBlogIndex(w http.ResponseWriter, r *http.Request) {
 	files, _ := filepath.Glob(filepath.Join(s.cfg.PublicDir, "blog", "*.md"))
 	var posts []blogPost
