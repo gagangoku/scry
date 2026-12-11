@@ -114,6 +114,36 @@ const { searchJsonl } = require('../lib/core');
   assert.strictEqual(hit.length, 1);
   assert.ok(hit[0].snippet.length < 300 && !hit[0].snippet.includes(b64.slice(0, 64)));
 
+  // Chat only (normal transcript mode): prompts and answers, not thinking,
+  // tool calls or tool results.
+  const cdir = path.join(tmp, 'chat');
+  fs.mkdirSync(path.join(cdir, 'p'), { recursive: true });
+  const cf = path.join(cdir, 'p', 's.jsonl');
+  fs.writeFileSync(cf, [
+    { type: 'user', message: { role: 'user', content: 'Fix the walrus parser' } },
+    { type: 'assistant', message: { role: 'assistant', content: [
+      { type: 'thinking', thinking: 'ponder narwhal' },
+      { type: 'text', text: 'Looking at the walrus code' },
+      { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'grep octopus' } },
+    ] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'octopus.js:1 walrus' }] } },
+    { kind: 'response', response: 'Done with manatee', thinking: 'secret dugong' },
+  ].map((o) => JSON.stringify(o)).join('\n') + '\n');
+  const ci = new SearchIndex({ file: null, dirs: [cdir] });
+  await ci.update();
+  for (const w of ['walrus', 'manatee']) assert.ok(ci.candidates(w, { chat: true }).has(cf), w);
+  for (const w of ['octopus', 'narwhal', 'dugong', 'bash']) {
+    assert.ok(ci.candidates(w).has(cf), `${w} in all words`);
+    assert.strictEqual(ci.candidates(w, { chat: true }).size, 0, `${w} not in chat`);
+  }
+  let ch = await searchJsonl({ dirs: [cdir], query: 'walrus', chat: true });
+  assert.deepStrictEqual(ch.map((x) => x.line), [1, 2]);
+  assert.strictEqual(ch[1].snippet, 'Looking at the walrus code');
+  assert.strictEqual((await searchJsonl({ dirs: [cdir], query: 'walrus' })).length, 3, 'all lines without chat');
+  for (const w of ['octopus', 'narwhal', 'dugong']) assert.strictEqual((await searchJsonl({ dirs: [cdir], query: w, chat: true })).length, 0, w);
+  ch = await searchJsonl({ index: ci, dirs: [cdir], query: 'manatee', chat: true });
+  assert.deepStrictEqual(ch.map((x) => x.line), [4]);
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('index test passed');
 })().catch((err) => {

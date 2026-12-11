@@ -2,8 +2,8 @@ import type { EngineInterface, PromptSubmitAttachment, Register } from 'claude-c
 import { CONFIG } from './config.ts'
 
 // One JSON object on each line. There are two kinds:
-//   { kind: "prompt",   ts, session_id, project?, remote_session_id?, repos?, prompt, attachments? }
-//   { kind: "response", ts, session_id, project?, remote_session_id?, repos?, turn_id, reason, response, thinking? }
+//   { kind: "prompt",   ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, prompt, attachments? }
+//   { kind: "response", ts, session_id, agent, entrypoint?, remote?, project?, remote_session_id?, repos?, turn_id, reason, response, thinking? }
 // A prompt is logged when the user sends it. A response is logged when the
 // turn ends, for all reasons (also when it is stopped or has an error). Thus
 // a long or stopped turn does not lose the prompt.
@@ -16,6 +16,10 @@ import { CONFIG } from './config.ts'
 // plugin tries to find it in cloud sessions. It is also the scry session key.
 // repos is the list of git repositories of the session:
 // [{ name: "owner/repo", url: "https://github.com/owner/repo", branch? }].
+// agent is always "claude-code". entrypoint is CLAUDE_CODE_ENTRYPOINT (the
+// client: cli, claude-vscode, claude-desktop, sdk-ts, ...), and remote is true
+// in a cloud container (CLAUDE_CODE_REMOTE). Scry shows them as the origin of
+// the session (lib/agents.js).
 const LOG = CONFIG.logFile
 
 // Three environment variables control the upload to scry:
@@ -155,6 +159,21 @@ async function resolveRemoteSessionId($: EngineInterface): Promise<void> {
     }
   } catch {
     // Not a cloud session. Keep the UUID.
+  }
+}
+
+// The client and environment of this session, found one time.
+let runtime: { entrypoint?: string; remote?: true } | null = null
+async function resolveRuntime($: EngineInterface): Promise<void> {
+  if (runtime !== null) return
+  runtime = {}
+  try {
+    const entrypoint = (await $.env.get('CLAUDE_CODE_ENTRYPOINT'))?.trim() ?? ''
+    if (entrypoint !== '') runtime.entrypoint = entrypoint.slice(0, 60)
+    const remote = (await $.env.get('CLAUDE_CODE_REMOTE'))?.trim().toLowerCase() ?? ''
+    if (remote === 'true' || remote === '1') runtime.remote = true
+  } catch {
+    // Not known. Scry still finds cloud sessions by their session id.
   }
 }
 
@@ -337,11 +356,14 @@ async function flushOutbox($: EngineInterface): Promise<void> {
 async function logLine($: EngineInterface, fields: Record<string, unknown>): Promise<void> {
   await resolveRemoteSessionId($)
   await resolveRepos($)
+  await resolveRuntime($)
   const sessionId = await $.session.id()
   const project = (await $.env.get('SCRY_PROJECT'))?.trim() ?? ''
   const obj = {
     ts: new Date().toISOString(),
     session_id: sessionId,
+    agent: 'claude-code',
+    ...(runtime ?? {}),
     ...(project !== '' ? { project } : {}),
     ...(remoteSessionId !== '' ? { remote_session_id: remoteSessionId } : {}),
     ...(repos !== null && repos.length > 0 ? { repos } : {}),

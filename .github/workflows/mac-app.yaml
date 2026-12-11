@@ -16,6 +16,23 @@ name: Build macOS app
 # builtAt}) to the release. The scry server reads it to know the latest app,
 # and shows the update to older apps. This workflow does not set the minimum
 # version: that is the LaunchDarkly flag scry-mac-min-version.
+#
+# Hot updates: with the SCRY_BUNDLE_SIGNING_KEY secret (an ed25519 private
+# key, PEM), the app gets the matching public key, and the workflow also
+# publishes scry-bundle.tar.gz, the app's code signed with that key, and puts
+# its manifest in latest.json (`bundle`). Apps built with the key download it
+# and run it from their next launch, without a new DMG, as long as Electron's
+# major version and the npm dependencies are unchanged (lib/bundle.js).
+# Make the key once:
+#   openssl genpkey -algorithm ed25519 -out scry-bundle-key.pem
+#   gh secret set SCRY_BUNDLE_SIGNING_KEY < scry-bundle-key.pem
+# Keep a copy safe: apps only accept bundles signed with the key they were
+# built with, so a new key needs everyone to install a new DMG once.
+#
+# Runner: by default the job runs on our own Mac, a self-hosted runner with
+# the label scry-mac (it starts at once; GitHub's hosted Macs often queue for
+# minutes). That Mac needs gh and jq (brew install gh jq) and must be awake.
+# If it is off, start the workflow with runner = github-hosted instead.
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +44,13 @@ on:
         description: "What's new (shown in the app's update banner)"
         required: false
         default: ''
+      runner:
+        description: 'Where to build: our own Mac (self-hosted) or a GitHub-hosted Mac'
+        type: choice
+        options:
+          - self-hosted
+          - github-hosted
+        default: self-hosted
 
 permissions:
   contents: write
@@ -37,7 +61,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner == 'github-hosted' && 'macos-latest' || fromJSON('["self-hosted", "macOS", "scry-mac"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -111,6 +135,19 @@ jobs:
           EOF
           grep -v googleClientSecret build-info.json
 
+      # The public half of the bundle signing key, for the loader (main.js).
+      - name: Stamp the code bundle public key
+        env:
+          SCRY_BUNDLE_SIGNING_KEY: ${{ secrets.SCRY_BUNDLE_SIGNING_KEY }}
+        run: |
+          if [ -z "$SCRY_BUNDLE_SIGNING_KEY" ]; then
+            echo "::warning::No SCRY_BUNDLE_SIGNING_KEY secret: this build cannot take hot updates, and none is published."
+            exit 0
+          fi
+          PUB="$(node scripts/make-bundle.js --public-key)"
+          jq --arg k "$PUB" '. + {bundlePublicKey: $k}' build-info.json > build-info.tmp && mv build-info.tmp build-info.json
+          jq -r .bundlePublicKey build-info.json
+
       # Ad-hoc signed (mac.identity "-"), not notarized. Thus no Apple Developer
       # account is necessary. Users allow the app in Gatekeeper one time, at
       # the first launch.
@@ -134,6 +171,17 @@ jobs:
           gh release upload mac-latest dist/Scry-mac-arm64.dmg dist/Scry-mac-x64.dmg dist/Scry-mac.dmg --clobber
           gh release edit mac-latest --title "Scry for macOS ${{ steps.version.outputs.version }}"
 
+      # The same code as the DMGs, for apps to update in place.
+      - name: Publish the code bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCRY_BUNDLE_SIGNING_KEY: ${{ secrets.SCRY_BUNDLE_SIGNING_KEY }}
+        run: |
+          if [ -z "$SCRY_BUNDLE_SIGNING_KEY" ]; then echo "no signing key: no code bundle"; exit 0; fi
+          node scripts/make-bundle.js dist "https://github.com/${{ github.repository }}/releases/download/mac-latest/scry-bundle.tar.gz"
+          cat dist/bundle.json
+          gh release upload mac-latest dist/scry-bundle.tar.gz --clobber
+
       # Do this last, after the DMGs are uploaded. The server reads this file
       # to know the latest version. Thus it never shows a build that users
       # cannot download yet.
@@ -146,5 +194,8 @@ jobs:
           jq -n --arg version "$VERSION" --arg notes "$NOTES" --arg build "${{ github.run_number }}" \
             --arg commit "${{ github.sha }}" --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             '{version: $version, notes: $notes, build: $build, commit: $commit, builtAt: $builtAt}' > latest.json
+          if [ -f dist/bundle.json ]; then
+            jq --slurpfile b dist/bundle.json '. + {bundle: $b[0]}' latest.json > latest.tmp && mv latest.tmp latest.json
+          fi
           cat latest.json
           gh release upload mac-latest latest.json --clobber

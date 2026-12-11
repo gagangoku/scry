@@ -164,6 +164,13 @@
     .sess .repos { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; min-width: 0; }
     .sess .repos .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chip.warn { background: rgba(240,163,94,.15); color: var(--warn); }
+    /* Origin: the agent and the vendor of its model, the client, the environment. */
+    .chip.origin { background: var(--panel-2); color: var(--muted); font-weight: 500; }
+    .chip.origin.agent::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; background: var(--prov, var(--accent)); }
+    .prov-anthropic { --prov: #d97757; }
+    .prov-openai { --prov: #10a37f; }
+    .prov-google { --prov: #4285f4; }
+    .sess .origin-row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 
     #content { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     .empty {
@@ -196,6 +203,7 @@
       font-size: 12px; font-weight: 700; margin-top: 2px;
     }
     .msg.agent .avatar { background: radial-gradient(circle at 35% 30%, #c9d4ff, var(--accent) 50%, var(--accent-2)); color: #fff; }
+    .msg.agent .avatar[class*="prov-"] { background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.55), var(--prov) 55%); font-size: 11px; }
     .msg.user .avatar { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
     .stack { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(760px, 85%); }
     .msg.user .stack { align-items: flex-end; }
@@ -267,7 +275,8 @@
     .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
     .understood .chip { font-weight: 500; }
     .results-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
-    .results-note .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+    .mode-banner { font-size: 12px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin: 0 0 12px; }
+    .results-note .linkish, .mode-banner .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
     /* Smart search set-up: header chip and dialog */
     .smart-chip {
       display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; flex: none;
@@ -348,6 +357,16 @@
     .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
     .seg button { flex: 1; border: 0; background: none; padding: 5px 6px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
     .seg button[aria-pressed="true"] { background: var(--active); color: var(--text); font-weight: 550; }
+    .menu-group + .menu-group { border-top: 0; margin-top: -4px; }
+    /* Transcript mode "normal" hides thinking, tool calls, tool results and raw
+       events; "verbose" shows every line. A search hit on a hidden line is
+       revealed (.reveal) so the jump still lands on it. */
+    body.transcript-normal .thread details.thinking,
+    body.transcript-normal .thread details.tool,
+    body.transcript-normal .thread .event-row:not(.reveal),
+    body.transcript-normal .thread .msg.quiet:not(.reveal) { display: none; }
+    body.transcript-normal .thread .reveal details.thinking,
+    body.transcript-normal .thread .reveal details.tool { display: block; }
     /* Analytics */
     .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
@@ -493,6 +512,13 @@
             <button type="button" data-theme-choice="dark">Dark</button>
           </div>
         </div>
+        <div class="menu-group" role="group" aria-label="Transcript mode">
+          <div class="menu-label">Transcript mode</div>
+          <div class="seg" id="transcript-seg">
+            <button type="button" data-transcript-choice="normal" title="Messages only: hides thinking, tool calls and events, and search matches only prompts and answers">Normal</button>
+            <button type="button" data-transcript-choice="verbose" title="Shows every line of the log">Verbose</button>
+          </div>
+        </div>
         <button class="menu-item" type="button" role="menuitem" id="menu-smart">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Smart search</button>
         <button class="menu-item" type="button" role="menuitem" id="menu-about">
@@ -552,8 +578,9 @@
       archive: (project, id, archived) => postJson('sessions/archive', { project, id, archived }),
       sessions: (project, archived = false) => getJson('sessions?' + projParam(project) + (archived ? '&archived=1' : '')),
       session: (project, id, after = 0) => getJson(`session?${projParam(project)}&id=${encodeURIComponent(id)}${after ? `&after=${after}` : ''}`),
-      search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}`),
-      smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}`),
+      // In normal transcript mode, search matches only prompts and answers.
+      search: (query, project) => getJson(`search?q=${encodeURIComponent(query)}&${projParam(project)}${chatParam()}`),
+      smart: (query, project) => getJson(`smart?q=${encodeURIComponent(query)}&${projParam(project)}${chatParam()}`),
       smartStatus: () => getJson('smart/status'),
       // Both return the status, or throw an error.
       smartSetup: () => postJson('smart/setup', {}).then((r) => { if (r.error) throw new Error(r.error); return r; }),
@@ -961,10 +988,57 @@
         : el('span', { className: 'chip repo mono', title }, label);
     }
 
+    // ---------- origin: agent, model vendor, client, environment ----------
+    // s.origin (lib/agents.js): { agent, provider, client, environment, model, version, entrypoint }.
+    const AGENTS = {
+      'claude-code': { label: 'Claude Code', who: 'Claude', avatar: 'CC' },
+      codex: { label: 'Codex', who: 'Codex', avatar: 'CX' },
+      antigravity: { label: 'Antigravity', who: 'Gemini', avatar: 'AG' },
+    };
+    const PROVIDERS = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
+    const CLIENTS = { cli: 'CLI', desktop: 'App', ide: 'IDE', web: 'Web', sdk: 'SDK', ci: 'CI' };
+    const ENVIRONMENTS = { local: 'Local', remote: 'Cloud' };
+    const agentInfo = (o) => AGENTS[o && o.agent] || { label: (o && o.agent) || 'Agent', who: 'Agent', avatar: 'AI' };
+    const provClass = (o) => (o && o.provider && PROVIDERS[o.provider] ? ' prov-' + o.provider : '');
+    // The words that the sidebar filter matches, for example "codex openai app local gpt-5".
+    function originSearchText(s) {
+      const o = s.origin || {};
+      return [agentInfo(o).label, o.agent, o.provider, PROVIDERS[o.provider], o.client, CLIENTS[o.client],
+        o.environment, ENVIRONMENTS[o.environment], o.environment === 'remote' ? 'remote cloud web' : '', o.model, o.entrypoint]
+        .filter(Boolean).join(' ');
+    }
+    function originTitle(o) {
+      if (!o) return '';
+      return [
+        `Agent: ${agentInfo(o).label}${o.version ? ' ' + o.version : ''}`,
+        o.provider ? `Model provider: ${PROVIDERS[o.provider] || o.provider}` : null,
+        o.model ? `Model: ${o.model}` : null,
+        o.client ? `Client: ${CLIENTS[o.client] || o.client}${o.entrypoint ? ` (${o.entrypoint})` : ''}` : null,
+        o.environment ? `Environment: ${ENVIRONMENTS[o.environment] || o.environment}` : null,
+      ].filter(Boolean).join('\n');
+    }
+    // One chip for the sidebar ("Codex · App", "Claude Code · Web ☁"), or the
+    // chips of the session header (agent, client, environment, model).
+    function originChips(o, full) {
+      if (!o || !o.agent) return [];
+      const title = originTitle(o);
+      const client = o.client ? CLIENTS[o.client] || o.client : null;
+      if (!full) {
+        return [el('span', { className: 'chip origin agent' + provClass(o), title },
+          agentInfo(o).label, client ? ' · ' + client : '', o.environment === 'remote' ? ' ☁' : '')];
+      }
+      return [
+        el('span', { className: 'chip origin agent' + provClass(o), title }, agentInfo(o).label),
+        client ? el('span', { className: 'chip origin', title }, client) : null,
+        o.environment ? el('span', { className: 'chip origin', title }, o.environment === 'remote' ? '☁ Cloud' : '💻 Local') : null,
+        o.model ? el('span', { className: 'chip origin mono', title }, o.model) : null,
+      ].filter(Boolean);
+    }
+
     function renderList() {
       const f = filterInput.value.trim().toLowerCase();
       const shown = f
-        ? sessions.filter((s) => (s.title + ' ' + s.id + ' ' + s.project + ' ' + repoSearchText(s)).toLowerCase().includes(f))
+        ? sessions.filter((s) => (s.title + ' ' + s.id + ' ' + s.project + ' ' + repoSearchText(s) + ' ' + originSearchText(s)).toLowerCase().includes(f))
         : sessions;
       $('count').textContent = sessions.length ? (f ? `${shown.length} of ${sessions.length}` : `${sessions.length}`) : '';
       listEl.innerHTML = '';
@@ -983,6 +1057,7 @@
         },
           el('div', { className: 'title' }, s.title || s.id),
           el('div', { className: 'id mono' }, showProject ? [projectChip(s.project), ' '] : null, s.title ? s.id : ''),
+          s.origin ? el('div', { className: 'origin-row' }, originChips(s.origin, false)) : null,
           (s.repos && s.repos.length) ? el('div', { className: 'repos' }, s.repos.map((r) => repoChip(r, false))) : null,
           el('div', { className: 'times' },
             el('span', {}, 'Created ', fmtShort(s.createdAt)),
@@ -1179,12 +1254,27 @@
 
     // The update policy of the server (cloud.update). "required" blocks the
     // app. "available" shows a banner until the user closes it for that version.
+    // When the update comes as a code bundle (u.hot), it downloads by itself
+    // and a restart installs it. Otherwise it is a DMG to download.
     function renderUpdate() {
       const u = cloud && cloud.update;
+      const hot = (u && u.hot) || {};
+      const hotFor = (v) => hot.version === v && ['downloading', 'ready'].includes(hot.state);
       const block = $('update-required');
       const banner = $('update-banner');
       if (!u) { block.hidden = true; banner.hidden = true; return; }
-      if (u.required) {
+      if (u.required && hotFor(u.latest)) {
+        // Downloading the code bundle; the app restarts into it when ready.
+        block.replaceChildren(el('div', { className: 'update-card' },
+          el('div', { className: 'big-orb', style: 'width:52px;height:52px;margin:0' }),
+          el('h1', {}, hot.state === 'ready' ? 'Restarting to update…' : 'Updating Scry…'),
+          el('p', {}, `Scry ${u.latest} is downloading. Scry restarts by itself when it is ready. Your sessions on this Mac are safe.`),
+          hot.state === 'ready' ? el('div', { className: 'acct-row' },
+            el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('restart-update') }, 'Restart now')) : null,
+        ));
+        block.hidden = false;
+        if (dlg.open) dlg.close();
+      } else if (u.required) {
         const err = el('div', { className: 'error' });
         block.replaceChildren(el('div', { className: 'update-card' },
           el('div', { className: 'big-orb', style: 'width:52px;height:52px;margin:0' }),
@@ -1207,7 +1297,17 @@
         block.hidden = true;
       }
       const dismissed = store.get('scry.update.dismissed');
-      if (!u.required && u.available && dismissed !== u.latest) {
+      if (!u.required && u.available && hot.state === 'ready' && hot.version === u.latest) {
+        // Not dismissable for good: it installs at the next launch anyway.
+        banner.replaceChildren(
+          el('span', {}, `Scry ${u.latest} is ready. Restart to update, or it installs the next time Scry starts.${u.notes ? ' ' + u.notes.split('\n')[0] : ''}`),
+          el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('restart-update') }, 'Restart to update'),
+          dismissed !== `ready:${u.latest}` ? el('button', { className: 'later', type: 'button', onclick: () => { store.set('scry.update.dismissed', `ready:${u.latest}`); renderUpdate(); } }, 'Later') : null,
+        );
+        banner.hidden = dismissed === `ready:${u.latest}`;
+      } else if (!u.required && u.available && hotFor(u.latest)) {
+        banner.hidden = true; // still downloading: say nothing yet
+      } else if (!u.required && u.available && dismissed !== u.latest) {
         banner.replaceChildren(
           el('span', {}, `Scry ${u.latest} is available (you have ${u.current}).${u.notes ? ' ' + u.notes.split('\n')[0] : ''}`),
           el('button', { className: 'primary', type: 'button', onclick: () => cloudAction('download-update') }, 'Update'),
@@ -1641,9 +1741,14 @@
           ts ? el('div', { className: 'meta', title: fmtFull(ts) }, fmtTime(ts)) : null,
         ));
     }
+    // The origin of the open session: its agent's avatar.
+    let viewOrigin = null;
     function agentMsg(parts, ts, line, badge) {
-      return el('div', { className: 'msg agent', dataset: { line } },
-        el('div', { className: 'avatar' }, 'AI'),
+      const a = agentInfo(viewOrigin);
+      // Quiet: only thinking and tool blocks, which normal mode hides.
+      const quiet = parts.every((p) => p && p.tagName === 'DETAILS');
+      return el('div', { className: 'msg agent' + (quiet ? ' quiet' : ''), dataset: { line } },
+        el('div', { className: 'avatar' + provClass(viewOrigin), title: originTitle(viewOrigin) || null }, viewOrigin ? a.avatar : 'AI'),
         el('div', { className: 'stack' },
           ...parts,
           (ts || badge) ? el('div', { className: 'meta' },
@@ -1768,6 +1873,7 @@
         content.append(el('div', { className: 'placeholder' }, 'Session not found.'));
         return;
       }
+      viewOrigin = s.origin || null;
 
       const backBtn = el('button', { className: 'icon-btn back', onclick: () => { setHash({}); route(); } }, '← Back');
       const copyBtn = el('button', {
@@ -1796,6 +1902,7 @@
           el('div', { className: 'sub' },
             projectChip(s.project),
             s.archivedAt ? el('span', { className: 'chip warn', title: `Archived ${fmtFull(s.archivedAt)}` }, 'Archived') : null,
+            ...originChips(s.origin, true),
             ...(s.repos || []).map((r) => repoChip(r, true)),
             el('span', { className: 'mono' }, s.id),
             el('span', { title: fmtFull(s.createdAt) }, 'Created ', fmtFull(s.createdAt)),
@@ -1826,8 +1933,15 @@
       openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
 
       requestAnimationFrame(() => {
-        const target = highlightLine ? thread.querySelector(`[data-line="${highlightLine}"]`) : null;
+        // A hit can be on a line that the viewer hides (for example context
+        // that Codex adds to a turn). Then use the next line that is shown.
+        const target = highlightLine
+          ? thread.querySelector(`[data-line="${highlightLine}"]`) ||
+            [...thread.querySelectorAll('[data-line]')].find((n) => Number(n.dataset.line) >= Number(highlightLine))
+          : null;
         scroller.style.scrollBehavior = 'auto';
+        // Normal transcript mode may hide the hit: show that one line.
+        if (target && !target.offsetParent) target.classList.add('reveal');
         if (target) {
           target.scrollIntoView({ block: 'center' });
           target.classList.add('highlight');
@@ -1905,7 +2019,8 @@
       renderList();
       const seq = ++searchSeq;
       content.innerHTML = '';
-      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      const head = el('div', { className: 'results-head' }, 'Searching…');
+      const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
       content.append(el('div', { id: 'scroller' }, wrap));
       let r;
       try {
@@ -1914,13 +2029,13 @@
         if (seq !== searchSeq) return;
         // Smart search is not available (503). Use exact search.
         if (/HTTP 503/.test(err.message)) { setMode('exact', false); return showExactSearch(query); }
-        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        head.textContent = `Search failed: ${err.message}`;
         return;
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
       const n = r.results.length;
-      wrap.firstChild.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
+      head.textContent = `${n} session${n === 1 ? '' : 's'} in ${scope}, best match first`;
       const q = r.query || { topic: '', labels: [] };
       wrap.append(el('div', { className: 'understood' },
         'Looking for',
@@ -1953,6 +2068,7 @@
         },
           el('div', { className: 'loc' },
             projectChip(h.project),
+            originChips(h.origin, false),
             (h.repos || []).map((x) => repoChip(x, false)),
             el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
             el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
@@ -1960,7 +2076,7 @@
           el('div', { className: 'title' }, h.title || h.session),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
-              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : 'Claude:'),
+              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
               highlightWords(h.snippet, words))
             : null,
         ));
@@ -1973,19 +2089,20 @@
       renderList();
       const seq = ++searchSeq;
       content.innerHTML = '';
-      const wrap = el('div', { className: 'results' }, el('div', { className: 'results-head' }, 'Searching…'));
+      const head = el('div', { className: 'results-head' }, 'Searching…');
+      const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
       content.append(el('div', { id: 'scroller' }, wrap));
       let hits;
       try {
         hits = await scry.search(query, selectedProject());
       } catch (err) {
         if (seq !== searchSeq) return;
-        wrap.firstChild.textContent = `Search failed: ${err.message}`;
+        head.textContent = `Search failed: ${err.message}`;
         return;
       }
       if (seq !== searchSeq) return;
       const scope = selectedProject() === null ? 'all projects' : projectLabel(selectedProject());
-      wrap.firstChild.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope} (archived sessions are not searched)`;
+      head.textContent = `${hits.length}${hits.length >= 200 ? '+' : ''} result${hits.length === 1 ? '' : 's'} for “${query}” in ${scope} (archived sessions are not searched)`;
       for (const h of hits) {
         const linked = h.session !== undefined;
         wrap.append(el('button', {
@@ -2118,6 +2235,33 @@
     }
     applyTheme(currentTheme());
 
+    // ---------- transcript mode ----------
+    function currentTranscript() { return store.get('scry.transcript') === 'verbose' ? 'verbose' : 'normal'; }
+    // Normal mode searches only what it shows: prompts and answers.
+    function chatParam() { return currentTranscript() === 'normal' ? '&chat=1' : ''; }
+    // Above search results in normal mode: what is searched, and a way to
+    // search everything.
+    function transcriptBanner() {
+      if (currentTranscript() !== 'normal') return null;
+      return el('div', { className: 'mode-banner' },
+        el('span', {}, 'Normal transcript mode: searching only your prompts and the AI’s answers, not thinking, tool calls or tool results. '),
+        el('button', { className: 'linkish', type: 'button', onclick: () => document.querySelector('[data-transcript-choice="verbose"]').click() }, 'Search everything (Verbose)'));
+    }
+    function applyTranscript(mode) {
+      document.body.classList.toggle('transcript-normal', mode === 'normal');
+      for (const b of document.querySelectorAll('[data-transcript-choice]')) b.setAttribute('aria-pressed', String(b.dataset.transcriptChoice === mode));
+    }
+    for (const b of document.querySelectorAll('[data-transcript-choice]')) {
+      b.addEventListener('click', () => {
+        const changed = b.dataset.transcriptChoice !== currentTranscript();
+        store.set('scry.transcript', b.dataset.transcriptChoice);
+        applyTranscript(b.dataset.transcriptChoice);
+        // The results of an open search depend on the mode.
+        if (changed && new URLSearchParams(location.hash.slice(1)).has('q')) route();
+      });
+    }
+    applyTranscript(currentTranscript());
+
     // ---------- menu ----------
     const menu = $('menu');
     function setMenu(open) {
@@ -2141,7 +2285,10 @@
       const u = cloud && cloud.update;
       const row = (k, v) => (v ? el('div', { className: 'kv' }, el('span', {}, k), el('b', { className: 'mono' }, v)) : null);
       const updateLine = el('div', { className: 'kv' }, el('span', {}, 'Updates'), el('b', {},
-        !u || !u.latest ? 'No release info' : u.required ? `Update required (${u.minimum}+)` : u.available ? `Scry ${u.latest} is available` : 'Up to date'));
+        !u || !u.latest ? 'No release info' : u.required ? `Update required (${u.minimum}+)`
+          : u.available && u.hot && u.hot.state === 'ready' && u.hot.version === u.latest ? `Scry ${u.latest} is ready: restart to install`
+          : u.available && u.hot && u.hot.state === 'downloading' && u.hot.version === u.latest ? `Downloading Scry ${u.latest}…`
+          : u.available ? `Scry ${u.latest} is available` : 'Up to date'));
       const check = el('button', { className: 'icon-btn', type: 'button', onclick: async () => {
         check.disabled = true; check.textContent = 'Checking…';
         await cloudAction('check-update');
@@ -2157,6 +2304,7 @@
           row('Built', b.builtAt ? fmtFull(b.builtAt) : ''),
           row('Platform', b.app === 'mac' ? `macOS · ${b.arch}` : b.app || ''),
           row('Electron', b.electron || ''),
+          row('Installed app', b.bundle ? `${b.shellVersion} (running code update ${b.bundle})` : ''),
           cloud ? updateLine : null,
         ),
         cloud ? el('div', { className: 'acct-sec' },
@@ -2171,7 +2319,9 @@
               el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('show-log') }, 'Show in Finder'))),
         ) : null,
         el('div', { className: 'actions' },
-          cloud && u && u.available ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,
+          cloud && u && u.available && u.hot && u.hot.state === 'ready' && u.hot.version === u.latest
+            ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('restart-update') }, 'Restart to update')
+            : cloud && u && u.available && !(u.hot && u.hot.state === 'downloading') ? el('button', { className: 'icon-btn', type: 'button', onclick: () => cloudAction('download-update') }, `Download ${u.latest}`) : null,
           cloud ? check : null,
           el('button', { className: 'primary', type: 'button', onclick: () => dlg.close() }, 'Done')),
       );
