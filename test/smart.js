@@ -149,6 +149,9 @@ async function rankingTests() {
     [at(11, 10, 2, 10), 'Look for the zeppelin counter reset code', 'Found it in lib/sync.js.'],
   ]);
 
+  // A word only in a tool result: normal transcript mode (chat) does not match it.
+  fs.appendFileSync(f.syncCrash, JSON.stringify({ type: 'user', timestamp: at(11, 10, 3, 0), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'quokka' }] } }) + '\n');
+
   const words = new SearchIndex({ file: null, dirs: [data, local] });
   await words.update();
   const useModel = modelAvailable();
@@ -178,6 +181,12 @@ async function rankingTests() {
   assert.strictEqual(r[0], f.darkTheme, `time only: ${r}`);
   r = await top('zeppelin');
   assert.strictEqual(r[0], f.syncCrash, `subagent hit → parent session: ${r}`);
+  r = await top('quokka');
+  assert.strictEqual(r[0], f.syncCrash, `tool result word: ${r}`);
+  r = await top('quokka', { chat: true });
+  assert.ok(!r.includes(f.syncCrash), `chat only skips tool results: ${r}`);
+  r = await top('zeppelin', { chat: true });
+  assert.strictEqual(r[0], f.syncCrash, `chat words still match: ${r}`);
   r = await top('kubernetes', { dirs: [path.join(data, 'work')] });
   assert.ok(!r.includes(f.k8s), 'scoped to a project');
 
