@@ -6,7 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/e2e.js && node test/smoke.js && node test/agents.js && node test/index.js && node test/smart.js && node test/cloud.js",
+    "test": "node test/e2e.js && node test/smoke.js && node test/agents.js && node test/index.js && node test/smart.js && node test/cloud.js && node test/bundle.js",
     "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
     "fetch-model": "node scripts/fetch-model.js"
   },
@@ -19,6 +19,7 @@
     },
     "files": [
       "main.js",
+      "app.js",
       "package.json",
       "build-info.json",
       "lib/**",

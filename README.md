@@ -625,9 +625,51 @@ notes if you want), and the latest version changes. Increase
 `scry-mac-min-version` in LaunchDarkly only when older apps must stop.
 "Update" opens the DMG download for the architecture of the Mac
 (`SCRY_MAC_DOWNLOAD_ARM64`/`_X64`, by default the `mac-latest` release).
-The user installs the DMG to replace the app in Applications. To update the
-app without the DMG, the app must first be signed and notarized with an
-Apple Developer ID.
+The user installs the DMG to replace the app in Applications.
+
+### Hot updates (no DMG)
+
+Most releases change only the app's JavaScript and HTML, so the app updates
+that in place without a reinstall (and without an Apple Developer ID):
+
+- Scry.app is the *shell*: Electron, the loader (`main.js`) and a copy of the
+  app's code (`app.js`, `lib/` and `public/`). The build
+  workflow also publishes that code as `scry-bundle.tar.gz`, signed with
+  ed25519, and puts its manifest in `latest.json` (`bundle`); the server
+  passes it on in `/mac/version`.
+- When a newer version is on offer, the app checks the bundle's signature
+  against the public key built into the shell, downloads it, checks its size
+  and sha256, and unpacks it to `<userData>/bundles/<version>/`
+  (`~/Library/Application Support/Scry/bundles`). The banner says
+  *Restart to update*. If you don't restart, it installs the next time Scry
+  starts. A required update restarts by itself.
+- At launch the loader runs the newest installed bundle that verifies, is
+  newer than the shell and is compatible, and otherwise the shell's own code.
+  A bundle that throws while loading, or does not start cleanly twice in a
+  row, is marked bad and skipped. `SCRY_NO_BUNDLES=1` always runs the
+  shell's code. About Scry shows *Installed app* and the code update running
+  on it.
+- A bundle is compatible when it has the same Electron major version and the
+  same `package.json` `dependencies` as the shell. It carries no `node_modules`: the
+  loader links `<bundle>/node_modules` to the shell's at each launch. Anything else needs the
+  DMG, which the app then offers as before: an Electron upgrade, a new npm
+  dependency or native module, or a change to `main.js`, `Info.plist` or the
+  icon.
+
+One-time setup: make the signing key and store it as a repository secret.
+Without it the workflow builds as before, with no hot updates.
+
+```bash
+openssl genpkey -algorithm ed25519 -out scry-bundle-key.pem
+```
+
+```bash
+gh secret set SCRY_BUNDLE_SIGNING_KEY < scry-bundle-key.pem
+```
+
+Keep the key file safe and private. Apps only accept bundles signed with the
+key they were built with, so everyone needs one DMG built with the key before
+hot updates reach them, and again if the key ever changes.
 
 ## Deployment
 

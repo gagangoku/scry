@@ -795,13 +795,31 @@ func TestMacVersionPolicy(t *testing.T) {
 	latestMu.Unlock()
 	latest.Refresh()
 	expect(t, f.do("GET", "/mac/version", nil, nil).json["latest"], "1.2.0", "new latest")
+	expect(t, f.do("GET", "/mac/version", nil, nil).json["bundle"], nil, "no bundle published")
+
+	// A build with a code bundle: its manifest is passed on as is, also in 426s
+	latestMu.Lock()
+	latestJSON = `{"version":"1.3.0","bundle":{"format":1,"version":"1.3.0","sha256":"ab","signature":"sig"}}`
+	latestMu.Unlock()
+	latest.Refresh()
+	b, _ := f.do("GET", "/mac/version", nil, nil).json["bundle"].(map[string]any)
+	expect(t, [2]any{b["version"], b["signature"]}, [2]any{"1.3.0", "sig"}, "bundle passed on")
+	r426 := f.do("POST", "/sync/pull", map[string]any{}, pre)
+	b426, _ := r426.json["bundle"].(map[string]any)
+	expect(t, [2]any{r426.status, b426["version"]}, [2]any{426, "1.3.0"}, "bundle in a 426")
+	latestMu.Lock()
+	latestJSON = `{"version":"1.3.0","bundle":"nope"}`
+	latestMu.Unlock()
+	latest.Refresh()
+	expect(t, f.do("GET", "/mac/version", nil, nil).json["bundle"], nil, "a malformed bundle is dropped")
+
 	latestMu.Lock()
 	latestJSON = `{"version":"banana"}`
 	latestMu.Unlock()
 	if latest.Refresh() == nil {
 		t.Fatal("a bad latest.json should be an error")
 	}
-	expect(t, f.do("GET", "/mac/version", nil, nil).json["latest"], "1.2.0", "last good kept")
+	expect(t, f.do("GET", "/mac/version", nil, nil).json["latest"], "1.3.0", "last good kept")
 }
 
 // Without LaunchDarkly or a release, the env values apply (local development).
