@@ -164,6 +164,13 @@
     .sess .repos { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; min-width: 0; }
     .sess .repos .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chip.warn { background: rgba(240,163,94,.15); color: var(--warn); }
+    /* Origin: the agent and the vendor of its model, the client, the environment. */
+    .chip.origin { background: var(--panel-2); color: var(--muted); font-weight: 500; }
+    .chip.origin.agent::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; background: var(--prov, var(--accent)); }
+    .prov-anthropic { --prov: #d97757; }
+    .prov-openai { --prov: #10a37f; }
+    .prov-google { --prov: #4285f4; }
+    .sess .origin-row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 
     #content { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     .empty {
@@ -196,6 +203,7 @@
       font-size: 12px; font-weight: 700; margin-top: 2px;
     }
     .msg.agent .avatar { background: radial-gradient(circle at 35% 30%, #c9d4ff, var(--accent) 50%, var(--accent-2)); color: #fff; }
+    .msg.agent .avatar[class*="prov-"] { background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.55), var(--prov) 55%); font-size: 11px; }
     .msg.user .avatar { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
     .stack { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(760px, 85%); }
     .msg.user .stack { align-items: flex-end; }
@@ -342,6 +350,16 @@
     .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
     .seg button { flex: 1; border: 0; background: none; padding: 5px 6px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
     .seg button[aria-pressed="true"] { background: var(--active); color: var(--text); font-weight: 550; }
+    .menu-group + .menu-group { border-top: 0; margin-top: -4px; }
+    /* Transcript mode "normal" hides thinking, tool calls, tool results and raw
+       events; "verbose" shows every line. A search hit on a hidden line is
+       revealed (.reveal) so the jump still lands on it. */
+    body.transcript-normal .thread details.thinking,
+    body.transcript-normal .thread details.tool,
+    body.transcript-normal .thread .event-row:not(.reveal),
+    body.transcript-normal .thread .msg.quiet:not(.reveal) { display: none; }
+    body.transcript-normal .thread .reveal details.thinking,
+    body.transcript-normal .thread .reveal details.tool { display: block; }
     /* Analytics */
     .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
@@ -485,6 +503,13 @@
             <button type="button" data-theme-choice="system">System</button>
             <button type="button" data-theme-choice="light">Light</button>
             <button type="button" data-theme-choice="dark">Dark</button>
+          </div>
+        </div>
+        <div class="menu-group" role="group" aria-label="Transcript mode">
+          <div class="menu-label">Transcript mode</div>
+          <div class="seg" id="transcript-seg">
+            <button type="button" data-transcript-choice="normal" title="Messages only: hides thinking, tool calls and events">Normal</button>
+            <button type="button" data-transcript-choice="verbose" title="Shows every line of the log">Verbose</button>
           </div>
         </div>
         <button class="menu-item" type="button" role="menuitem" id="menu-smart">
@@ -955,10 +980,61 @@
         : el('span', { className: 'chip repo mono', title }, label);
     }
 
+    // ---------- origin: agent, model vendor, client, environment ----------
+    // s.origin (lib/agents.js): { agent, provider, client, environment, model, version, entrypoint }.
+    const AGENTS = {
+      'claude-code': { label: 'Claude Code', who: 'Claude', avatar: 'CC' },
+      codex: { label: 'Codex', who: 'Codex', avatar: 'CX' },
+      antigravity: { label: 'Antigravity', who: 'Gemini', avatar: 'AG' },
+      // Web chats from the Chrome extension
+      'claude.ai': { label: 'Claude', who: 'Claude', avatar: 'C', site: 'claude.ai' },
+      chatgpt: { label: 'ChatGPT', who: 'ChatGPT', avatar: 'GPT', site: 'chatgpt.com' },
+      gemini: { label: 'Gemini', who: 'Gemini', avatar: 'G', site: 'gemini.google.com' },
+    };
+    const PROVIDERS = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
+    const CLIENTS = { cli: 'CLI', desktop: 'App', ide: 'IDE', web: 'Web', sdk: 'SDK', ci: 'CI' };
+    const ENVIRONMENTS = { local: 'Local', remote: 'Cloud' };
+    const agentInfo = (o) => AGENTS[o && o.agent] || { label: (o && o.agent) || 'Agent', who: 'Agent', avatar: 'AI' };
+    const provClass = (o) => (o && o.provider && PROVIDERS[o.provider] ? ' prov-' + o.provider : '');
+    // The words that the sidebar filter matches, for example "codex openai app local gpt-5".
+    function originSearchText(s) {
+      const o = s.origin || {};
+      return [agentInfo(o).label, o.agent, o.provider, PROVIDERS[o.provider], o.client, CLIENTS[o.client],
+        o.environment, ENVIRONMENTS[o.environment], o.environment === 'remote' ? 'remote cloud web' : '', o.model, o.entrypoint]
+        .filter(Boolean).join(' ');
+    }
+    function originTitle(o) {
+      if (!o) return '';
+      return [
+        `Agent: ${agentInfo(o).label}${o.version ? ' ' + o.version : ''}`,
+        o.provider ? `Model provider: ${PROVIDERS[o.provider] || o.provider}` : null,
+        o.model ? `Model: ${o.model}` : null,
+        o.client ? `Client: ${CLIENTS[o.client] || o.client}${o.entrypoint ? ` (${o.entrypoint})` : ''}` : null,
+        o.environment ? `Environment: ${ENVIRONMENTS[o.environment] || o.environment}` : null,
+      ].filter(Boolean).join('\n');
+    }
+    // One chip for the sidebar ("Codex · App", "Claude Code · Web ☁"), or the
+    // chips of the session header (agent, client, environment, model).
+    function originChips(o, full) {
+      if (!o || !o.agent) return [];
+      const title = originTitle(o);
+      const client = o.client ? CLIENTS[o.client] || o.client : null;
+      if (!full) {
+        return [el('span', { className: 'chip origin agent' + provClass(o), title },
+          agentInfo(o).label, client ? ' · ' + client : '', o.environment === 'remote' ? ' ☁' : '')];
+      }
+      return [
+        el('span', { className: 'chip origin agent' + provClass(o), title }, agentInfo(o).label),
+        client ? el('span', { className: 'chip origin', title }, client) : null,
+        o.environment ? el('span', { className: 'chip origin', title }, o.environment === 'remote' ? '☁ Cloud' : '💻 Local') : null,
+        o.model ? el('span', { className: 'chip origin mono', title }, o.model) : null,
+      ].filter(Boolean);
+    }
+
     function renderList() {
       const f = filterInput.value.trim().toLowerCase();
       const shown = f
-        ? sessions.filter((s) => (s.title + ' ' + s.id + ' ' + s.project + ' ' + repoSearchText(s)).toLowerCase().includes(f))
+        ? sessions.filter((s) => (s.title + ' ' + s.id + ' ' + s.project + ' ' + repoSearchText(s) + ' ' + originSearchText(s)).toLowerCase().includes(f))
         : sessions;
       $('count').textContent = sessions.length ? (f ? `${shown.length} of ${sessions.length}` : `${sessions.length}`) : '';
       listEl.innerHTML = '';
@@ -977,6 +1053,7 @@
         },
           el('div', { className: 'title' }, s.title || s.id),
           el('div', { className: 'id mono' }, showProject ? [projectChip(s.project), ' '] : null, s.title ? s.id : ''),
+          s.origin ? el('div', { className: 'origin-row' }, originChips(s.origin, false)) : null,
           (s.repos && s.repos.length) ? el('div', { className: 'repos' }, s.repos.map((r) => repoChip(r, false))) : null,
           el('div', { className: 'times' },
             el('span', {}, 'Created ', fmtShort(s.createdAt)),
@@ -1604,9 +1681,14 @@
           ts ? el('div', { className: 'meta', title: fmtFull(ts) }, fmtTime(ts)) : null,
         ));
     }
+    // The origin of the open session: its agent's avatar.
+    let viewOrigin = null;
     function agentMsg(parts, ts, line, badge) {
-      return el('div', { className: 'msg agent', dataset: { line } },
-        el('div', { className: 'avatar' }, 'AI'),
+      const a = agentInfo(viewOrigin);
+      // Quiet: only thinking and tool blocks, which normal mode hides.
+      const quiet = parts.every((p) => p && p.tagName === 'DETAILS');
+      return el('div', { className: 'msg agent' + (quiet ? ' quiet' : ''), dataset: { line } },
+        el('div', { className: 'avatar' + provClass(viewOrigin), title: originTitle(viewOrigin) || null }, viewOrigin ? a.avatar : 'AI'),
         el('div', { className: 'stack' },
           ...parts,
           (ts || badge) ? el('div', { className: 'meta' },
@@ -1723,6 +1805,7 @@
         content.append(el('div', { className: 'placeholder' }, 'Session not found.'));
         return;
       }
+      viewOrigin = s.origin || null;
 
       const backBtn = el('button', { className: 'icon-btn back', onclick: () => { setHash({}); route(); } }, '← Back');
       const copyBtn = el('button', {
@@ -1734,7 +1817,8 @@
       }, 'Copy id');
       // Cloud sessions link to their web chat on claude.ai. Chats from the
       // Chrome extension link to the chat on their site.
-      const site = { chatgpt: ['ChatGPT', 'chatgpt.com'], gemini: ['Gemini', 'gemini.google.com'] }[s.source] || ['Claude', 'claude.ai'];
+      const chat = AGENTS[s.origin && s.origin.agent];
+      const site = chat && chat.site ? [chat.label, chat.site] : ['Claude', 'claude.ai'];
       const webBtn = s.webUrl ? el('a', {
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
         title: `Open this session’s chat on ${site[1]}`,
@@ -1753,6 +1837,7 @@
           el('div', { className: 'sub' },
             projectChip(s.project),
             s.archivedAt ? el('span', { className: 'chip warn', title: `Archived ${fmtFull(s.archivedAt)}` }, 'Archived') : null,
+            ...originChips(s.origin, true),
             ...(s.repos || []).map((r) => repoChip(r, true)),
             el('span', { className: 'mono' }, s.id),
             el('span', { title: fmtFull(s.createdAt) }, 'Created ', fmtFull(s.createdAt)),
@@ -1783,8 +1868,15 @@
       openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
 
       requestAnimationFrame(() => {
-        const target = highlightLine ? thread.querySelector(`[data-line="${highlightLine}"]`) : null;
+        // A hit can be on a line that the viewer hides (for example context
+        // that Codex adds to a turn). Then use the next line that is shown.
+        const target = highlightLine
+          ? thread.querySelector(`[data-line="${highlightLine}"]`) ||
+            [...thread.querySelectorAll('[data-line]')].find((n) => Number(n.dataset.line) >= Number(highlightLine))
+          : null;
         scroller.style.scrollBehavior = 'auto';
+        // Normal transcript mode may hide the hit: show that one line.
+        if (target && !target.offsetParent) target.classList.add('reveal');
         if (target) {
           target.scrollIntoView({ block: 'center' });
           target.classList.add('highlight');
@@ -1910,6 +2002,7 @@
         },
           el('div', { className: 'loc' },
             projectChip(h.project),
+            originChips(h.origin, false),
             (h.repos || []).map((x) => repoChip(x, false)),
             el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
             el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
@@ -1917,7 +2010,7 @@
           el('div', { className: 'title' }, h.title || h.session),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
-              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : 'Claude:'),
+              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
               highlightWords(h.snippet, words))
             : null,
         ));
@@ -2074,6 +2167,17 @@
       b.addEventListener('click', () => { store.set('scry.theme', b.dataset.themeChoice); applyTheme(b.dataset.themeChoice); });
     }
     applyTheme(currentTheme());
+
+    // ---------- transcript mode ----------
+    function currentTranscript() { return store.get('scry.transcript') === 'verbose' ? 'verbose' : 'normal'; }
+    function applyTranscript(mode) {
+      document.body.classList.toggle('transcript-normal', mode === 'normal');
+      for (const b of document.querySelectorAll('[data-transcript-choice]')) b.setAttribute('aria-pressed', String(b.dataset.transcriptChoice === mode));
+    }
+    for (const b of document.querySelectorAll('[data-transcript-choice]')) {
+      b.addEventListener('click', () => { store.set('scry.transcript', b.dataset.transcriptChoice); applyTranscript(b.dataset.transcriptChoice); });
+    }
+    applyTranscript(currentTranscript());
 
     // ---------- menu ----------
     const menu = $('menu');

@@ -16,6 +16,11 @@ name: Build macOS app
 # builtAt}) to the release. The scry server reads it to know the latest app,
 # and shows the update to older apps. This workflow does not set the minimum
 # version: that is the LaunchDarkly flag scry-mac-min-version.
+#
+# Runner: by default the job runs on our own Mac, a self-hosted runner with
+# the label scry-mac (it starts at once; GitHub's hosted Macs often queue for
+# minutes). That Mac needs gh and jq (brew install gh jq) and must be awake.
+# If it is off, start the workflow with runner = github-hosted instead.
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +32,13 @@ on:
         description: "What's new (shown in the app's update banner)"
         required: false
         default: ''
+      runner:
+        description: 'Where to build: our own Mac (self-hosted) or a GitHub-hosted Mac'
+        type: choice
+        options:
+          - self-hosted
+          - github-hosted
+        default: self-hosted
 
 permissions:
   contents: write
@@ -37,7 +49,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner == 'github-hosted' && 'macos-latest' || fromJSON('["self-hosted", "macOS", "scry-mac"]') }}
     steps:
       - uses: actions/checkout@v4
 

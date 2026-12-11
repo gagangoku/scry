@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProc
 const path = require('path');
 const os = require('os');
 const { createLocalServer } = require('./lib/core');
+const { defaultLocalProjects } = require('./lib/agents');
 const { loadBuildInfo, reportedVersion } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
@@ -27,11 +28,12 @@ const CONFIG = {
   HOST: '127.0.0.1',
   DATA_DIR: path.join(os.homedir(), '.jsonl-sessions'),
   SEARCH_DIRS: [path.join(os.homedir(), '.jsonl-sessions')],
-  // Read-only projects that show the Claude Code transcripts on this
-  // computer. You can open and search them like synced projects.
-  LOCAL_PROJECTS: {
-    'claude-code-local': path.join(os.homedir(), '.claude', 'projects'),
-  },
+  // Read-only projects that show the sessions that coding agents keep on
+  // this computer: claude-code-local (~/.claude/projects), codex-local
+  // (~/.codex, or CODEX_HOME) and antigravity-local (~/.gemini/antigravity).
+  // You can open and search them like synced projects. Each is a source
+  // { dir, agent }; lib/agents.js knows the layout and format of each agent.
+  LOCAL_PROJECTS: defaultLocalProjects(os.homedir(), process.env),
   MAX_RESULTS: 200,
   // The scry server that the app syncs from, and the Google OAuth client
   // ("Desktop app" type) for sign-in and Drive backup. The build workflow
@@ -70,6 +72,62 @@ let index = null;
 // (server/) is a different server: the app syncs from it.
 const UI_URL = `http://${CONFIG.HOST}:${CONFIG.PORT}/app`;
 
+// Shown while the app starts. Startup can take a while: reading the device
+// token from the Keychain blocks this process, and after each update macOS
+// can ask the user before it lets the new build read it. Without this page
+// the window stayed white until the local server answered.
+const STARTING_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html>
+<html><head><meta charset="utf-8"><title>Scry</title><style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
+    font: 14px -apple-system, BlinkMacSystemFont, sans-serif; color: #888; }
+</style></head><body>Starting Scry…</body></html>`);
+
+// The local server is up: the window can load the app.
+let serverReady = false;
+
+// If the app page has not loaded after this long, load it again. Once, the
+// window of a new build stayed white for minutes while the local server was
+// up, and quitting and opening the app again fixed it.
+const LOAD_TIMEOUT_MS = 10 * 1000;
+
+// Loads the app page in win, and loads it again when it fails, times out, or
+// its renderer process goes away.
+function loadUi(win) {
+  const wc = win.webContents;
+  let timer = null;
+  let tries = 0;
+  const retry = (why) => {
+    clearTimeout(timer);
+    if (win.isDestroyed()) return;
+    const delay = Math.min(1000 * 2 ** Math.min(tries, 5), 30 * 1000);
+    console.error(`scry: window: ${why}, loading the app page again in ${delay / 1000}s`);
+    timer = setTimeout(load, delay);
+  };
+  const load = () => {
+    if (win.isDestroyed()) return;
+    tries++;
+    clearTimeout(timer);
+    timer = setTimeout(() => retry(`the app page did not load in ${LOAD_TIMEOUT_MS / 1000}s`), LOAD_TIMEOUT_MS);
+    // The promise also rejects when a later load replaces this one.
+    wc.loadURL(UI_URL).catch(() => {});
+  };
+  wc.on('did-finish-load', () => {
+    if (!wc.getURL().startsWith(UI_URL)) return;
+    clearTimeout(timer);
+    if (tries > 1) console.log(`scry: window: the app page loaded (try ${tries})`);
+    tries = 0;
+  });
+  wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    // -3 (ERR_ABORTED): a newer load replaced this one.
+    if (!isMainFrame || code === -3 || !url.startsWith(UI_URL)) return;
+    retry(`the app page failed to load (${code} ${desc})`);
+  });
+  wc.on('render-process-gone', (_e, d) => retry(`the page process ended (${d.reason})`));
+  win.on('closed', () => clearTimeout(timer));
+  load();
+}
+
 function createWindow() {
   const win = new BrowserWindow({ width: 1200, height: 800 });
   // Links that open a new window (Open in Claude, links in messages) open in
@@ -78,7 +136,22 @@ function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.loadURL(UI_URL);
+  if (serverReady) {
+    loadUi(win);
+  } else {
+    win.loadURL(STARTING_URL).catch(() => {});
+  }
+  return win;
+}
+
+// Resolves when the window has shown its page, or after ms (whichever is
+// first). Startup then blocks this process (the Keychain), and the window
+// must already show something by then.
+function painted(win, ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    win.webContents.once('did-finish-load', () => { clearTimeout(t); setTimeout(resolve, 50); });
+  });
 }
 
 app.whenReady().then(async () => {
@@ -91,11 +164,19 @@ app.whenReady().then(async () => {
   });
   console.log(`scry: starting ${BUILD_INFO.version} (build ${BUILD_INFO.build}, ${BUILD_INFO.commit || 'local'}) on ${process.platform} ${process.arch}, server ${CONFIG.SERVER_URL}, reporting version ${reportedVersion(BUILD_INFO)}`);
   if (!CONFIG.GOOGLE_CLIENT_ID) console.error('scry: this build has no Google client ID: sign-in, sync and backups are off');
+  // Open the window first, with the "Starting Scry…" page. The steps below
+  // can block this process for some time (see STARTING_URL).
+  const win = createWindow();
+  // Click the Dock icon to open the window again after it was closed.
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+  await painted(win, 2000);
   const appDir = app.getPath('userData');
   console.log(`scry: sessions in ${CONFIG.DATA_DIR}, app state (sync.json, account.json) in ${appDir}`);
   process.on('unhandledRejection', (err) => console.error('scry: unhandled rejection:', err));
-  // The search index includes synced sessions and Claude Code's own
-  // transcripts. It runs in a separate process. With a large
+  // The search index includes synced sessions and the local sessions of each
+  // agent (Claude Code, Codex, Antigravity). It runs in a separate process. With a large
   // ~/.claude/projects, it can take minutes to load, build and save the index.
   // In this process, that stopped the local server and the window was blank.
   index = new IndexClient({
@@ -167,18 +248,16 @@ app.whenReady().then(async () => {
     return;
   }
 
-  createWindow();
+  // Windows that show "Starting Scry…" now load the app.
+  serverReady = true;
+  for (const w of BrowserWindow.getAllWindows()) loadUi(w);
 
   // Start sync in the background, and index the files that are on disk.
   cloud.start();
   index.update();
-  // Claude Code adds to ~/.claude/projects all the time. Update the index
+  // The agents add to their session folders all the time. Update the index
   // every minute.
   setInterval(() => index.update(), 60 * 1000);
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
 });
 
 // On macOS the app continues to run (and sync) when all windows are closed.

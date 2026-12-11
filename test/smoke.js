@@ -74,10 +74,12 @@ function append(dataDir, project, id, text) {
     '{"kind":"prompt","prompt":"q","source":"gemini","web_url":"https://evil.example/app/1"}\n');
   const chats = Object.fromEntries(listSessions({ dataDir: webDir, project: 'w' }).map((x) => [x.id, x]));
   assert.strictEqual(chats['chatgpt-abc'].webUrl, 'https://chatgpt.com/c/abc-123');
-  assert.strictEqual(chats['chatgpt-abc'].source, 'chatgpt');
+  assert.strictEqual(chats['chatgpt-abc'].origin.agent, 'chatgpt');
+  assert.strictEqual(chats['chatgpt-abc'].origin.provider, 'openai');
+  assert.strictEqual(chats['chatgpt-abc'].origin.client, 'web');
   assert.strictEqual(chats['gemini-bad'].webUrl, null);
-  assert.strictEqual(chats['gemini-bad'].source, 'gemini');
-  assert.strictEqual(chats['session_01Abc'].source, null);
+  assert.strictEqual(chats['gemini-bad'].origin.agent, 'gemini');
+  assert.strictEqual(chats['session_01Abc'].origin.agent, 'claude-code');
   fs.rmSync(path.join(webDir, 'w', 'chatgpt-abc.jsonl'));
   fs.rmSync(path.join(webDir, 'w', 'gemini-bad.jsonl'));
 

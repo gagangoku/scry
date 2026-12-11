@@ -33,8 +33,11 @@ more fields:
 ```
 
 - `source` is `claude.ai`, `chatgpt` or `gemini`. `web_url` is the chat on
-  that site. Scry for Mac shows an **Open in Claude / ChatGPT / Gemini**
-  button for it (only https URLs of those sites are used).
+  that site. In Scry for Mac, the session's origin
+  ([`lib/agents.js`](../lib/agents.js)) is that site, so it shows as
+  *Claude*, *ChatGPT* or *Gemini* (client *Web*), not as Claude Code, with an
+  **Open in Claude / ChatGPT / Gemini** button (only https URLs of those
+  sites are used).
 - The scry session id is `claude-web-<id>`, `chatgpt-<id>` or `gemini-<id>`,
   from the conversation id in the URL. All chats of one conversation go to
   one session, in the order they were sent.
