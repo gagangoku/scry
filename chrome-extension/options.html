@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Scry for web chats: settings</title>
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    main { max-width: 620px; margin: 32px auto; padding: 0 20px 40px; }
+    p { margin: 8px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <header><div class="orb"></div><h1>Scry for web chats</h1></header>
+  <p class="hint" style="font-size:14px;margin-top:10px">Saves your chats on Claude, ChatGPT and Gemini to Scry, so you can read and search them in Scry for Mac next to your Claude Code sessions. Each message is encrypted in this browser before it is sent. The scry server cannot read it.</p>
+
+  <h2>Connection</h2>
+  <form id="form" class="card" autocomplete="off">
+    <label for="project">Project</label>
+    <input id="project" type="text" class="mono" placeholder="web-chats" spellcheck="false">
+    <p class="hint">In Scry for Mac, make a project (for example <span class="mono">web-chats</span>) with <b>New project</b>, and type its name here.</p>
+
+    <label for="token">Project token</label>
+    <input id="token" type="password" class="mono" placeholder="scry_…" spellcheck="false">
+    <p class="hint">The token that Scry showed for that project. It contains your account's public key, which this extension encrypts to. It is kept only in this browser.</p>
+
+    <label for="ingestUrl">Ingest URL</label>
+    <input id="ingestUrl" type="url" class="mono" spellcheck="false">
+    <p class="hint">Change this only if you run your own scry server.</p>
+
+    <h2 style="margin-top:18px">Sites</h2>
+    <div id="sites"></div>
+    <label class="check"><input id="backfill" type="checkbox"> Also save the earlier messages of a chat when you open it</label>
+    <p class="hint">Off: only the messages that you send from now on are saved.</p>
+
+    <div class="row" style="margin-top:16px">
+      <button class="primary" type="submit">Save and test</button>
+      <span id="status" class="status"></span>
+    </div>
+  </form>
+
+  <h2>How it works</h2>
+  <div class="card">
+    <p>When you send a prompt or an answer finishes, the extension reads the message from the page and keeps it in a queue in this browser. It encrypts each message for your Scry account and uploads it to the project. Scry for Mac downloads and decrypts the messages, and shows each chat as a session (<span class="mono">claude-web-…</span>, <span class="mono">chatgpt-…</span>, <span class="mono">gemini-…</span>) with a link back to the chat.</p>
+    <p>Only chats on the sites that are on above are saved. The extension reads the chat from the page: it does not read your cookies or call the sites' APIs, and it sends nothing anywhere but the ingest URL.</p>
+  </div>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>

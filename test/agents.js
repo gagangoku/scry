@@ -167,6 +167,11 @@ const agLines = [
   write(path.join(dataDir, 'work', 'old-cloud.jsonl'), jsonl([
     { ts: '2026-02-01T00:00:00Z', session_id: 'u', remote_session_id: 'session_01Xyz', kind: 'prompt', prompt: 'old plugin cloud prompt' },
   ]));
+  // Web chats from the Chrome extension: chat-logger lines with a `source`.
+  write(path.join(dataDir, 'work', 'chatgpt-abc.jsonl'), jsonl([
+    { ts: '2026-02-01T00:00:00Z', session_id: 'chatgpt-abc', source: 'chatgpt', web_url: 'https://chatgpt.com/c/abc', kind: 'prompt', prompt: 'web chat prompt' },
+    { ts: '2026-02-01T00:00:05Z', session_id: 'chatgpt-abc', source: 'chatgpt', kind: 'response', reason: 'end_turn', response: 'hi', model: 'gpt-5' },
+  ]));
   const work = Object.fromEntries(listSessions({ dataDir, project: 'work' }).map((s) => [s.id, s]));
   assert.strictEqual(work['synced-codex'].agent, 'codex');
   assert.strictEqual(work['synced-codex'].title, 'why is the phase four import slow');
@@ -176,6 +181,14 @@ const agLines = [
   assert.deepStrictEqual([work.session_01Abc.origin.client, work.session_01Abc.origin.environment], ['web', 'remote']);
   // Lines of plugin 0.1 (no entrypoint): a cloud session from its claude.ai id.
   assert.deepStrictEqual([work['old-cloud'].origin.client, work['old-cloud'].origin.environment], ['web', 'remote']);
+  // A web chat's origin is its site, not Claude Code; its lines are still read
+  // by the Claude Code adapter.
+  assert.strictEqual(work['chatgpt-abc'].agent, 'claude-code');
+  assert.deepStrictEqual(work['chatgpt-abc'].origin, {
+    agent: 'chatgpt', provider: 'openai', client: 'web', environment: null, model: 'gpt-5', version: null, entrypoint: null,
+  });
+  assert.strictEqual(work['chatgpt-abc'].webUrl, 'https://chatgpt.com/c/abc');
+  assert.strictEqual(work['chatgpt-abc'].title, 'web chat prompt');
   const sc = await readSession({ dataDir, project: 'work', id: 'synced-codex' });
   assert.strictEqual(sc.lines.length, cs.lines.length);
 

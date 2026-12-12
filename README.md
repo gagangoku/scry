@@ -1,13 +1,16 @@
 # scry
 
-Scry records Claude Code sessions and makes them searchable on your Mac. It
-also shows and searches the local sessions of OpenAI **Codex** and Google
-**Antigravity** (see [Agents](#agents)).
+Scry records Claude Code sessions, and your Claude, ChatGPT and Gemini web
+chats, and makes them searchable on your Mac. It also shows and searches the
+local sessions of OpenAI **Codex** and Google **Antigravity** (see
+[Agents](#agents)).
 
 ```
 Claude Code ──POST /ingest──▶ scry server ──sync──▶ Scry for Mac ──backup──▶ your Google Drive
- (plugin)                    (Go, keeps only      (local files,
-                              unsynced data)       index, search)
+ (plugin)                ▲   (Go, keeps only      (local files,
+                         │    unsynced data)       index, search)
+Chrome ──────────────────┘
+ (extension: claude.ai, ChatGPT, Gemini)
 ```
 
 - **The server** ([`server/`](server/), Go) signs users in with Google, makes
@@ -21,6 +24,11 @@ Claude Code ──POST /ingest──▶ scry server ──sync──▶ Scry for
   Drive on a schedule.
 - **The plugin** ([`claude-chat-logger/`](claude-chat-logger/)) sends each
   prompt and response from Claude Code to the server, encrypted.
+- **The Chrome extension** ([`chrome-extension/`](chrome-extension/)) does
+  the same for your web chats on claude.ai, ChatGPT and Gemini: it reads each
+  finished prompt and answer from the page and sends it to the server,
+  encrypted. Each chat shows in the Mac app as a session with a link back to
+  the chat.
 
 All data is **end-to-end encrypted** (see below). The server keeps and
 sends only encrypted data. The server and its admins cannot read a session.
@@ -814,3 +822,7 @@ npm test
   ingest, background sync and delete on the server, local search, Drive
   backup and restore with a fake Drive, restart, sign-out. Skipped without
   Go.
+- `test/extension.js`: the Chrome extension: its encryption decrypts with
+  `lib/e2e.js`. With Playwright, it also loads the extension in Chromium on
+  fixture pages of claude.ai, ChatGPT and Gemini and checks what a local
+  ingest server gets. See [`chrome-extension/`](chrome-extension/README.md).

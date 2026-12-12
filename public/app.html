@@ -999,6 +999,10 @@
       'claude-code': { label: 'Claude Code', who: 'Claude', avatar: 'CC' },
       codex: { label: 'Codex', who: 'Codex', avatar: 'CX' },
       antigravity: { label: 'Antigravity', who: 'Gemini', avatar: 'AG' },
+      // Web chats from the Chrome extension
+      'claude.ai': { label: 'Claude', who: 'Claude', avatar: 'C', site: 'claude.ai' },
+      chatgpt: { label: 'ChatGPT', who: 'ChatGPT', avatar: 'GPT', site: 'chatgpt.com' },
+      gemini: { label: 'Gemini', who: 'Gemini', avatar: 'G', site: 'gemini.google.com' },
     };
     const PROVIDERS = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
     const CLIENTS = { cli: 'CLI', desktop: 'App', ide: 'IDE', web: 'Web', sdk: 'SDK', ci: 'CI' };
@@ -1949,11 +1953,14 @@
           setTimeout(() => { copyBtn.textContent = 'Copy id'; }, 1200);
         },
       }, 'Copy id');
-      // Cloud sessions link to their web chat on claude.ai.
+      // Cloud sessions link to their web chat on claude.ai. Chats from the
+      // Chrome extension link to the chat on their site.
+      const chat = AGENTS[s.origin && s.origin.agent];
+      const site = chat && chat.site ? [chat.label, chat.site] : ['Claude', 'claude.ai'];
       const webBtn = s.webUrl ? el('a', {
         className: 'icon-btn', href: s.webUrl, target: '_blank', rel: 'noopener noreferrer',
-        title: 'Open this session’s chat on claude.ai',
-      }, 'Open in Claude ↗') : null;
+        title: `Open this session’s chat on ${site[1]}`,
+      }, `Open in ${site[0]} ↗`) : null;
       const archiveBtn = el('button', {
         className: 'icon-btn', type: 'button',
         title: s.archivedAt ? 'Show this session in the list and in search again' : 'Hide this session from the list and from search',
