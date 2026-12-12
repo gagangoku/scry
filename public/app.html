@@ -1656,10 +1656,21 @@
     $('smart-chip').addEventListener('click', smartDialog);
 
     // ---------- routing ----------
+    const navDepth = () => (history.state && history.state.depth) || 0;
+    // Back and Forward, for ⌘← and the Go menu of the Mac app. Back stays in
+    // the app: it does nothing on the first view, except that a session
+    // opened from search results (after a reload) goes back to them.
+    function goBack() {
+      if (navDepth() > 0) { history.back(); return; }
+      const h = new URLSearchParams(location.hash.slice(1));
+      if (h.has('s') && h.has('fq')) backToResults({ q: h.get('fq'), ...(h.get('fm') === 'exact' ? { m: 'exact' } : {}) });
+    }
+    window.scryNav = (where) => (where === 'forward' ? history.forward() : goBack());
     function setHash(params) {
       const h = new URLSearchParams(params).toString();
       if (location.hash.slice(1) !== h) {
-        history.pushState(null, '', h ? '#' + h : location.pathname + location.search);
+        // depth: how many views of the app are before this one in history.
+        history.pushState({ depth: navDepth() + 1 }, '', h ? '#' + h : location.pathname + location.search);
         openedFromResults = false;
       }
     }
@@ -1922,9 +1933,10 @@
       const backBtn = fromSearch
         ? el('button', {
           className: 'icon-btn back to-results', type: 'button',
-          title: `Back to the results for “${fromSearch.q}”`,
+          title: `Back to the results for “${fromSearch.q}” (⌘←)`,
+          'aria-label': 'Back to results',
           onclick: () => backToResults(fromSearch),
-        }, '← Back to results')
+        }, '←')
         : el('button', { className: 'icon-btn back', onclick: () => { setHash({}); route(); } }, '← Back');
       const copyBtn = el('button', {
         className: 'icon-btn', title: 'Copy session id',
@@ -2207,6 +2219,12 @@
       if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
         e.preventDefault();
         qInput.focus();
+      }
+      // ⌘← goes back, except in a text field, where it moves the cursor.
+      if (e.metaKey && e.key === 'ArrowLeft' && !e.altKey && !e.shiftKey && !e.ctrlKey
+        && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
+        e.preventDefault();
+        goBack();
       }
     });
     window.addEventListener('popstate', (e) => {
