@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, safeStorage, nativeTheme, utilityProcess } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, safeStorage, nativeTheme, utilityProcess } = require('electron');
 const path = require('path');
 const os = require('os');
 const { createLocalServer } = require('./lib/core');
@@ -163,7 +163,40 @@ function painted(win, ms) {
   });
 }
 
+// The menu bar: the standard menus, and Go (Back, Forward). The app page
+// does the navigation (window.scryNav), so Back stays within the app.
+function goMenuItem(label, accelerator, where) {
+  return {
+    label,
+    accelerator,
+    click: (_item, win) => {
+      const wc = (win || BrowserWindow.getFocusedWindow() || {}).webContents;
+      if (!wc || !wc.getURL().startsWith(UI_URL)) return;
+      wc.executeJavaScript(`window.scryNav && window.scryNav(${JSON.stringify(where)})`).catch(() => {});
+    },
+  };
+}
+function setAppMenu() {
+  const isMac = process.platform === 'darwin';
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    {
+      label: 'Go',
+      submenu: [
+        goMenuItem('Back', 'CmdOrCtrl+[', 'back'),
+        goMenuItem('Forward', 'CmdOrCtrl+]', 'forward'),
+      ],
+    },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: [] },
+  ]));
+}
+
 app.whenReady().then(async () => {
+  setAppMenu();
   const short = BUILD_INFO.commit ? BUILD_INFO.commit.slice(0, 7) : 'local';
   app.setAboutPanelOptions({
     applicationName: 'Scry',

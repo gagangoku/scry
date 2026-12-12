@@ -193,6 +193,11 @@
     .chat-head h1 { margin: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chat-head .sub { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); margin-top: 2px; }
     .back { display: none; }
+    /* A small arrow, on the line of the title. */
+    .chat-head .back.to-results {
+      display: inline-flex; flex: none; align-self: flex-start;
+      height: 20px; padding: 0 6px; font-size: 13px; line-height: 1; border-radius: 6px;
+    }
     #scroller { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
     .thread { max-width: 920px; margin: 0 auto; padding: 24px 20px 64px; display: flex; flex-direction: column; gap: 14px; }
     .day { align-self: center; font-size: 11.5px; color: var(--faint); background: var(--panel-2); padding: 2px 12px; border-radius: 999px; margin: 8px 0; }
@@ -269,7 +274,7 @@
     .smart-hit .title { font-weight: 600; font-size: 14px; margin: 4px 0 2px; overflow-wrap: anywhere; }
     .smart-hit .when { font-size: 12px; color: var(--muted); }
     .smart-hit .snippet { word-break: normal; overflow-wrap: anywhere; font-family: inherit; color: var(--muted); }
-    .smart-hit .snippet .who { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
+    .smart-hit .snippet .speaker { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
     .smart-hit .fit { margin-left: auto; width: 46px; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; flex: none; }
     .smart-hit .fit > i { display: block; height: 100%; background: var(--accent); }
     .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
@@ -1659,17 +1664,41 @@
     $('smart-chip').addEventListener('click', smartDialog);
 
     // ---------- routing ----------
+    const navDepth = () => (history.state && history.state.depth) || 0;
+    // Back and Forward, for ⌘← and the Go menu of the Mac app. Back stays in
+    // the app: it does nothing on the first view, except that a session
+    // opened from search results (after a reload) goes back to them.
+    function goBack() {
+      if (navDepth() > 0) { history.back(); return; }
+      const h = new URLSearchParams(location.hash.slice(1));
+      if (h.has('s') && h.has('fq')) backToResults({ q: h.get('fq'), ...(h.get('fm') === 'exact' ? { m: 'exact' } : {}) });
+    }
+    window.scryNav = (where) => (where === 'forward' ? history.forward() : goBack());
     function setHash(params) {
       const h = new URLSearchParams(params).toString();
-      if (location.hash.slice(1) !== h) history.pushState(null, '', h ? '#' + h : location.pathname + location.search);
+      if (location.hash.slice(1) !== h) {
+        // depth: how many views of the app are before this one in history.
+        history.pushState({ depth: navDepth() + 1 }, '', h ? '#' + h : location.pathname + location.search);
+        openedFromResults = false;
+      }
     }
-    function route() {
+    // The last search results shown, kept so that going back to them shows
+    // them as they were (same results, same scroll position) without searching
+    // again: { hash, node, scrollTop }.
+    let resultsCache = null;
+    function route(e) {
       const h = new URLSearchParams(location.hash.slice(1));
       if (h.has('s')) {
-        showSession(h.get('p') || '', h.get('s'), h.get('l') ? Number(h.get('l')) : null);
+        const from = h.has('fq') ? { q: h.get('fq'), ...(h.get('fm') === 'exact' ? { m: 'exact' } : {}) } : null;
+        showSession(h.get('p') || '', h.get('s'), h.get('l') ? Number(h.get('l')) : null, from);
       } else if (h.has('q')) {
         qInput.value = h.get('q');
         setMode(h.get('m') === 'exact' ? 'exact' : 'smart', false);
+        // Back (browser or the Back to results button): show the kept results.
+        if (e && e.type === 'popstate' && resultsCache && resultsCache.hash === location.hash.slice(1)) {
+          restoreResults(resultsCache);
+          return;
+        }
         showSearch(h.get('q'));
       } else {
         current = null;
@@ -1682,6 +1711,34 @@
     function openSession(project, id, line) {
       setHash({ s: id, p: project, ...(line ? { l: line } : {}) });
       route();
+    }
+    // Opens a session from a search result. The search goes in the URL
+    // (fq, fm), so the session view can offer a way back to the results.
+    let openedFromResults = false;
+    function openFromResults(project, id, line) {
+      const h = new URLSearchParams(location.hash.slice(1));
+      const scroller = $('scroller');
+      if (resultsCache && resultsCache.hash === location.hash.slice(1) && scroller) resultsCache.scrollTop = scroller.scrollTop;
+      setHash({ s: id, p: project, ...(line ? { l: line } : {}), fq: h.get('q') || '', ...(h.get('m') === 'exact' ? { fm: 'exact' } : {}) });
+      openedFromResults = true;
+      route();
+    }
+    function backToResults(from) {
+      // The results are the previous history entry: go back to them.
+      if (openedFromResults) { history.back(); return; }
+      setHash(from);
+      route();
+    }
+    function restoreResults(cache) {
+      current = null;
+      openView = null;
+      document.body.classList.add('viewing');
+      renderList();
+      content.innerHTML = '';
+      content.append(cache.node);
+      cache.node.style.scrollBehavior = 'auto';
+      cache.node.scrollTop = cache.scrollTop || 0;
+      cache.node.style.scrollBehavior = '';
     }
 
     function showEmpty() {
@@ -1854,7 +1911,7 @@
       if (atBottom) v.scroller.scrollTop = v.scroller.scrollHeight;
     }
 
-    async function showSession(project, id, highlightLine) {
+    async function showSession(project, id, highlightLine, fromSearch = null) {
       openView = null;
       current = { project, id };
       document.body.classList.add('viewing');
@@ -1879,7 +1936,16 @@
       }
       viewOrigin = s.origin || null;
 
-      const backBtn = el('button', { className: 'icon-btn back', onclick: () => { setHash({}); route(); } }, '← Back');
+      // Opened from search results: go back to them (on every screen size).
+      // Otherwise, on narrow screens: go back to the session list.
+      const backBtn = fromSearch
+        ? el('button', {
+          className: 'icon-btn back to-results', type: 'button',
+          title: `Back to the results for “${fromSearch.q}” (⌘←)`,
+          'aria-label': 'Back to results',
+          onclick: () => backToResults(fromSearch),
+        }, '←')
+        : el('button', { className: 'icon-btn back', onclick: () => { setHash({}); route(); } }, '← Back');
       const copyBtn = el('button', {
         className: 'icon-btn', title: 'Copy session id',
         onclick: async () => {
@@ -2028,7 +2094,9 @@
       content.innerHTML = '';
       const head = el('div', { className: 'results-head' }, 'Searching…');
       const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
-      content.append(el('div', { id: 'scroller' }, wrap));
+      const resultsNode = el('div', { id: 'scroller' }, wrap);
+      content.append(resultsNode);
+      resultsCache = { hash: location.hash.slice(1), node: resultsNode, scrollTop: 0 };
       let r;
       try {
         r = await scry.smart(query, selectedProject());
@@ -2071,7 +2139,7 @@
         wrap.append(el('button', {
           className: 'hit smart-hit',
           title: `Relevance ${h.score} (topic ${h.topicScore}, time ${h.timeScore})`,
-          onclick: () => openSession(h.project, h.session, h.line),
+          onclick: () => openFromResults(h.project, h.session, h.line),
         },
           el('div', { className: 'loc' },
             projectChip(h.project),
@@ -2083,7 +2151,7 @@
           el('div', { className: 'title' }, h.title || h.session),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
-              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
+              el('span', { className: 'speaker' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
               highlightWords(h.snippet, words))
             : null,
         ));
@@ -2098,7 +2166,9 @@
       content.innerHTML = '';
       const head = el('div', { className: 'results-head' }, 'Searching…');
       const wrap = el('div', { className: 'results' }, transcriptBanner(), head);
-      content.append(el('div', { id: 'scroller' }, wrap));
+      const resultsNode = el('div', { id: 'scroller' }, wrap);
+      content.append(resultsNode);
+      resultsCache = { hash: location.hash.slice(1), node: resultsNode, scrollTop: 0 };
       let hits;
       try {
         hits = await scry.search(query, selectedProject());
@@ -2114,7 +2184,7 @@
         const linked = h.session !== undefined;
         wrap.append(el('button', {
           className: 'hit' + (linked ? '' : ' static'),
-          onclick: linked ? () => openSession(h.project, h.session, h.line) : null,
+          onclick: linked ? () => openFromResults(h.project, h.session, h.line) : null,
         },
           el('div', { className: 'loc' },
             linked ? [projectChip(h.project), el('span', { className: 'mono' }, `${h.session} · line ${h.line}`)]
@@ -2161,8 +2231,17 @@
         e.preventDefault();
         qInput.focus();
       }
+      // ⌘← goes back, except in a text field, where it moves the cursor.
+      if (e.metaKey && e.key === 'ArrowLeft' && !e.altKey && !e.shiftKey && !e.ctrlKey
+        && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
+        e.preventDefault();
+        goBack();
+      }
     });
-    window.addEventListener('popstate', route);
+    window.addEventListener('popstate', (e) => {
+      openedFromResults = false;
+      route(e);
+    });
     // The Scry orb goes to the home view (no session, no search) without a
     // page reload. Back goes to the previous view.
     $('home').addEventListener('click', (e) => {
