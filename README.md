@@ -611,10 +611,11 @@ see both on the web account page, under **Mac app versions**.
   the `mac-latest` release after the DMGs. The server reads it every 30
   seconds, and keeps the last good value if it cannot read it.
 
-The app checks `GET /mac/version?version=<its version>` at launch and every
-30 seconds, and immediately after a `426`. If you lower the minimum again, a
-blocked app starts again at its next check (**Check again**). Browsers and
-the plugin do not send a version, and the server never refuses them.
+The app checks `GET /mac/version?version=<its version>` at launch, every
+30 seconds (`updateCheckIntervalMs` in `lib/config.js`), and immediately
+after a `426`. If you lower the minimum again, a blocked app starts again at
+its next check (**Check again**). Browsers and the plugin do not send a
+version, and the server never refuses them.
 
 Versions are the `package.json` version of the app (major.minor.patch). Each
 build gets a new version: the `version` input of the workflow, or, if it is
