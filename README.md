@@ -612,7 +612,7 @@ see both on the web account page, under **Mac app versions**.
   seconds, and keeps the last good value if it cannot read it.
 
 The app checks `GET /mac/version?version=<its version>` at launch and every
-5 minutes, and immediately after a `426`. If you lower the minimum again, a
+30 seconds, and immediately after a `426`. If you lower the minimum again, a
 blocked app starts again at its next check (**Check again**). Browsers and
 the plugin do not send a version, and the server never refuses them.
 
