@@ -269,7 +269,7 @@
     .smart-hit .title { font-weight: 600; font-size: 14px; margin: 4px 0 2px; overflow-wrap: anywhere; }
     .smart-hit .when { font-size: 12px; color: var(--muted); }
     .smart-hit .snippet { word-break: normal; overflow-wrap: anywhere; font-family: inherit; color: var(--muted); }
-    .smart-hit .snippet .who { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
+    .smart-hit .snippet .speaker { color: var(--faint); font-size: 11.5px; margin-right: 6px; }
     .smart-hit .fit { margin-left: auto; width: 46px; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; flex: none; }
     .smart-hit .fit > i { display: block; height: 100%; background: var(--accent); }
     .understood { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
@@ -2076,7 +2076,7 @@
           el('div', { className: 'title' }, h.title || h.session),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
-              el('span', { className: 'who' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
+              el('span', { className: 'speaker' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
               highlightWords(h.snippet, words))
             : null,
         ));
