@@ -17,6 +17,11 @@ const SHELL = global.scryShell || null;
 // messages of the app, including sync, sign-in and update errors. The About
 // Scry window shows its path.
 const LOG_FILE = teeConsoleToFile(path.join(app.getPath('logs'), 'scry.log'));
+// What the loader said before the log file was set up (which code bundle it
+// ran, or why it skipped one).
+if (SHELL && Array.isArray(SHELL.loaderLog)) {
+  for (const line of SHELL.loaderLog) console.log(line);
+}
 
 const BUILD_INFO = {
   ...loadBuildInfo(),
