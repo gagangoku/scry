@@ -157,7 +157,15 @@ async function until(fn, what, ms = 10000) {
   // The desktop side.
   const dataDir = path.join(tmp, 'mac', 'sessions');
   const appDir = path.join(tmp, 'mac', 'app');
-  const secrets = { encrypt: (s) => (s ? `enc:${Buffer.from(s).toString('base64')}` : s), decrypt: (s) => (s ? Buffer.from(s.slice(4), 'base64').toString() : s) };
+  // Async, like the safeStorage methods of the app.
+  const secrets = {
+    encrypt: async (s) => (s ? `enc:${Buffer.from(s).toString('base64')}` : s),
+    decrypt: async (s) => {
+      if (!s) return s;
+      if (!s.startsWith('enc:')) throw new Error('not encrypted by this Mac');
+      return Buffer.from(s.slice(4), 'base64').toString();
+    },
+  };
   const opened = [];
   const oauth = new GoogleOAuth({
     clientId: DESKTOP_ID, clientSecret: 'not-secret', tokenUrl: `${urlOf(google)}/token`,
@@ -174,12 +182,12 @@ async function until(fn, what, ms = 10000) {
   });
   const index = new SearchIndex({ file: path.join(appDir, 'index.json'), dirs: [dataDir] });
   const driveFetch = (u, opts) => fetch(String(u).replace('https://www.googleapis.com', urlOf(drive)), opts);
-  const makeCloud = (dirs = { dataDir, appDir }) => new Cloud({
+  const makeCloud = (dirs = { dataDir, appDir }) => Cloud.create({
     serverUrl, dataDir: dirs.dataDir, appDir: dirs.appDir, oauth, secrets, index, deviceName: 'Test Mac', syncWaitSec: 2, appVersion: '1.1.0', arch: 'arm64',
     openUrl: async (u) => { if (u.startsWith('http://127.0.0.1') && u.includes('/app')) opened.push(u); else return oauth.openUrl(u); },
     fetchImpl: driveFetch,
   });
-  let cloud = makeCloud();
+  let cloud = await makeCloud();
   cloud.backup.api = urlOf(drive);
 
   let st = await cloud.status();
@@ -288,9 +296,10 @@ async function until(fn, what, ms = 10000) {
 
   // The app restarts: still signed in, sync resumes where it left off
   cloud.stop();
-  cloud = makeCloud();
+  cloud = await makeCloud();
   cloud.backup.api = urlOf(drive);
   assert.strictEqual(cloud.signedIn, true);
+  assert.deepStrictEqual(cloud.keyEntry().key, key1, 'the key is decrypted from e2e-keys.json at start');
   cloud.start();
   const l4 = JSON.stringify({ kind: 'prompt', prompt: 'after restart' });
   assert.strictEqual((await ingest([l4])).status, 200);
@@ -334,10 +343,29 @@ async function until(fn, what, ms = 10000) {
   assert.strictEqual(st.encryption.recoveryCodePending, false);
   cloud.stop();
 
+  // A key that this Mac cannot decrypt (its Keychain entry is gone) reads
+  // as no key, not as an error; a later change of the entry keeps the
+  // fields it does not change, and the other accounts
+  {
+    const kf = path.join(appDir, 'e2e-keys.json');
+    const before = JSON.parse(fs.readFileSync(kf, 'utf8'));
+    const userId = Object.keys(before)[0];
+    fs.writeFileSync(kf, JSON.stringify({ ...before, [userId]: { ...before[userId], key: 'safe:gone' }, other: { key: 'safe:x', escrow: { e: 1 } } }));
+    const lost = await makeCloud();
+    assert.strictEqual(lost.keyEntry().key, null);
+    assert.deepStrictEqual(lost.keyEntry().escrow, before[userId].escrow);
+    await lost.writeKeyEntry({ codeInDrive: true });
+    const after = JSON.parse(fs.readFileSync(kf, 'utf8'));
+    assert.strictEqual(after[userId].key, 'safe:gone');
+    assert.strictEqual(after[userId].codeInDrive, true);
+    assert.deepStrictEqual(after.other, { key: 'safe:x', escrow: { e: 1 } });
+    fs.writeFileSync(kf, JSON.stringify(before));
+  }
+
   // A new Mac (or this one with Scry's app data deleted): signed in, it has
   // no key, so it asks for the recovery code and syncs nothing meanwhile
   const mac2 = { dataDir: path.join(tmp, 'mac2', 'sessions'), appDir: path.join(tmp, 'mac2', 'app') };
-  let cloud2 = makeCloud(mac2);
+  let cloud2 = await makeCloud(mac2);
   cloud2.backup.api = urlOf(drive);
   st = await cloud2.action('signin');
   assert.strictEqual(st.encryption.state, 'needs-recovery');
@@ -398,7 +426,7 @@ async function until(fn, what, ms = 10000) {
   assert.strictEqual(JSON.parse(driveCode().content).kid, key2.kid);
   // A new Mac unlocks by signing in alone, and gets the backup back
   const mac3 = { dataDir: path.join(tmp, 'mac3', 'sessions'), appDir: path.join(tmp, 'mac3', 'app') };
-  const cloud3 = makeCloud(mac3);
+  const cloud3 = await makeCloud(mac3);
   cloud3.backup.api = urlOf(drive);
   await cloud2.backup.backup({ force: true }); // a backup made with key2
   st = await cloud3.action('signin');
@@ -413,13 +441,13 @@ async function until(fn, what, ms = 10000) {
   st = await cloud2.action('recovery-code-drive', { on: false });
   assert.strictEqual(st.encryption.codeInDrive, false);
   assert.strictEqual(driveCode(), undefined);
-  const cloud4 = makeCloud({ dataDir: path.join(tmp, 'mac4', 'sessions'), appDir: path.join(tmp, 'mac4', 'app') });
+  const cloud4 = await makeCloud({ dataDir: path.join(tmp, 'mac4', 'sessions'), appDir: path.join(tmp, 'mac4', 'app') });
   cloud4.backup.api = urlOf(drive);
   assert.strictEqual((await cloud4.action('signin')).encryption.state, 'needs-recovery');
   cloud4.stop();
   // A stale Drive copy (for a key the account replaced) is ignored
   await cloud2.backup.saveRecoveryCode(key1.kid, code2);
-  const cloud5 = makeCloud({ dataDir: path.join(tmp, 'mac5', 'sessions'), appDir: path.join(tmp, 'mac5', 'app') });
+  const cloud5 = await makeCloud({ dataDir: path.join(tmp, 'mac5', 'sessions'), appDir: path.join(tmp, 'mac5', 'app') });
   cloud5.backup.api = urlOf(drive);
   assert.strictEqual((await cloud5.action('signin')).encryption.state, 'needs-recovery');
   cloud5.stop();
@@ -429,7 +457,7 @@ async function until(fn, what, ms = 10000) {
   // gets a line for the new key: it stops without acking it, and asks for
   // the recovery code
   cloud2.stop();
-  cloud = makeCloud();
+  cloud = await makeCloud();
   cloud.e2e.state = 'ready';
   assert.strictEqual((await ingest(['{"for":"the new key"}'], 'sess-9', tok2)).status, 200);
   await assert.rejects(cloud.sync.syncOnce(), /new encryption key/);
@@ -440,7 +468,7 @@ async function until(fn, what, ms = 10000) {
   // An unreachable server is reported with the step and the reason, not a
   // bare "fetch failed" (the app showed only that before)
   const closedPort = await new Promise((resolve) => { const t = http.createServer().listen(0, '127.0.0.1', () => { const p = t.address().port; t.close(() => resolve(p)); }); });
-  const offline = new Cloud({
+  const offline = await Cloud.create({
     serverUrl: `http://127.0.0.1:${closedPort}`, dataDir, appDir: path.join(tmp, 'mac', 'app2'), oauth, secrets,
     deviceName: 'Test Mac', openUrl: async () => {},
   });
@@ -448,7 +476,7 @@ async function until(fn, what, ms = 10000) {
 
   // An app below the minimum: the update is required, and the server refuses
   // its calls (426) with the reason, sign-in included
-  const old = new Cloud({
+  const old = await Cloud.create({
     serverUrl, dataDir, appDir: path.join(tmp, 'mac', 'app3'), oauth, secrets, deviceName: 'Old Mac',
     openUrl: async () => {}, appVersion: '0.4.9', arch: 'x64',
   });
@@ -462,7 +490,7 @@ async function until(fn, what, ms = 10000) {
   assert.strictEqual(reportedVersion({ version: '1.1.0', build: 'dev' }, {}), 'dev');
   assert.strictEqual(reportedVersion({ version: '1.1.7', build: '42' }, {}), '1.1.7');
   assert.strictEqual(reportedVersion({ version: '1.1.0', build: 'dev' }, { SCRY_APP_VERSION: '0.4.9' }), '0.4.9');
-  const dev = new Cloud({
+  const dev = await Cloud.create({
     serverUrl, dataDir, appDir: path.join(tmp, 'mac', 'app4'), oauth, secrets, deviceName: 'Dev Mac',
     openUrl: async () => {}, appVersion: 'dev', arch: 'arm64',
   });
