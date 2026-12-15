@@ -37,7 +37,7 @@ const CONFIG = {
   // The preferred port of the local server. When another program uses it,
   // the app uses the port it used last time, else any free port (see
   // startLocalServer). SCRY_PORT overrides it during development.
-  PORT: Number(process.env.SCRY_PORT) || 9999,
+  PORT: Number(process.env.SCRY_PORT) || 9998,
   HOST: '127.0.0.1',
   DATA_DIR: path.join(os.homedir(), '.jsonl-sessions'),
   SEARCH_DIRS: [path.join(os.homedir(), '.jsonl-sessions')],
@@ -80,7 +80,7 @@ let cloud = null;
 let index = null;
 
 // The window shows the local server of the app (lib/core.js). Thus
-// http://127.0.0.1:9999/app (or the port in the log, when 9999 was taken)
+// http://127.0.0.1:9998/app (or the port in the log, when 9998 was taken)
 // also works in a browser while the app runs. The local server listens on
 // 127.0.0.1 only and has no sign-in. The scry server (server/) is a different
 // server: the app syncs from it. Set when the local server is up.
