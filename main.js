@@ -19,7 +19,14 @@ const shell = {
   publicKey: own.bundlePublicKey || null,
   bundlesDir,
 };
-const log = (msg) => console.log(`scry loader: ${msg}`);
+// The app sets up its log file (scry.log) only once it runs: it writes
+// these lines there too (global.scryShell.loaderLog).
+const loaderLog = [];
+const log = (msg) => {
+  const line = `scry loader: ${msg}`;
+  loaderLog.push(line);
+  console.log(line);
+};
 
 let pick = null;
 if (process.env.SCRY_NO_BUNDLES !== '1') {
@@ -34,6 +41,7 @@ if (process.env.SCRY_NO_BUNDLES !== '1') {
 global.scryShell = {
   ...shell,
   dir: __dirname,
+  loaderLog,
   bundle: pick ? { version: pick.version, dir: pick.dir } : null,
   // The app calls this once it is up: the bundle counts as good.
   markHealthy() {
@@ -68,10 +76,7 @@ if (pick) {
     // Failed while loading: mark it bad and start the app's own code.
     log(`code bundle ${pick.version} failed to load: ${err.stack || err.message}`);
     try {
-      const st = bundles.readState(bundlesDir);
-      st.bad.push(pick.version);
-      st.booting = null;
-      require('fs').writeFileSync(path.join(bundlesDir, 'state.json'), JSON.stringify(st, null, 2));
+      bundles.markBad(bundlesDir, pick.version, `it failed to load: ${err.message}`);
     } catch (_) { /* best effort */ }
     global.scryShell.bundle = null;
     require('./app.js');
