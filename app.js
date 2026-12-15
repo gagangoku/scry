@@ -56,17 +56,18 @@ const CONFIG = {
 // Device and Google tokens are encrypted with safeStorage (the macOS
 // Keychain). When safeStorage is not available (for example, unsigned
 // development builds on Linux), the tokens are stored as plain text with the
-// prefix "plain:".
+// prefix "plain:". The async methods of safeStorage decrypt values that the
+// old sync methods (Electron 45 and older) encrypted.
 const secrets = {
-  encrypt: (s) => {
+  encrypt: async (s) => {
     if (!s) return s;
-    return safeStorage.isEncryptionAvailable()
-      ? 'safe:' + safeStorage.encryptString(s).toString('base64')
+    return (await safeStorage.isAsyncEncryptionAvailable())
+      ? 'safe:' + (await safeStorage.encryptStringAsync(s)).toString('base64')
       : 'plain:' + s;
   },
-  decrypt: (s) => {
+  decrypt: async (s) => {
     if (!s) return s;
-    if (s.startsWith('safe:')) return safeStorage.decryptString(Buffer.from(s.slice(5), 'base64'));
+    if (s.startsWith('safe:')) return (await safeStorage.decryptStringAsync(Buffer.from(s.slice(5), 'base64'))).result;
     if (s.startsWith('plain:')) return s.slice(6);
     return null;
   },
@@ -240,7 +241,7 @@ app.whenReady().then(async () => {
     },
     log: (msg) => console.log(`scry: ${msg}`),
   });
-  cloud = new Cloud({
+  cloud = await Cloud.create({
     serverUrl: CONFIG.SERVER_URL,
     dataDir: CONFIG.DATA_DIR,
     appDir,
