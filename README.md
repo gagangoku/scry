@@ -288,8 +288,11 @@ does not block it, and the app does not show updates. Set
 `SCRY_APP_VERSION=1.0.0` (any version) to send that version, for example to
 see the update screens.
 
-The window shows the local server of the app (`http://127.0.0.1:9999/app`,
-only on localhost). This server shows the sessions in `~/.jsonl-sessions/`
+The window shows the local server of the app (`http://127.0.0.1:9998/app`,
+only on localhost). When another program uses port 9998, the app uses the
+port it used last time, else any free port (the log says which, in
+`scry: local server at ...`); `SCRY_PORT` sets the preferred port. Only one
+copy of the app runs: a second launch shows the window of the first. This server shows the sessions in `~/.jsonl-sessions/`
 and the local sessions of each agent (`~/.claude/projects/`, `~/.codex/`,
 `~/.gemini/antigravity/`; see [Agents](#agents)).
 
@@ -344,7 +347,7 @@ and the local sessions of each agent (`~/.claude/projects/`, `~/.codex/`,
   project or a token, you must sign in, because projects and tokens are on
   the scry server. The token dialog shows
   `SCRY_INGEST_URL=https://usescry.com/ingest`, because Claude sessions in
-  the cloud cannot get to `127.0.0.1:9999` on the Mac.
+  the cloud cannot get to `127.0.0.1:9998` on the Mac.
 - **Logs**: the app writes all its log messages (startup, sign-in, sync,
   backups, updates) to `~/Library/Logs/Scry/scry.log`. At 5 MB, the file
   becomes `scry.log.1`. About Scry shows the path, with Show in Finder.
@@ -704,7 +707,7 @@ Setup:
 
 ## Run it all locally
 
-The local server of the Mac app uses port 9999, so run the scry server on a
+The local server of the Mac app uses port 9998, so run the scry server on a
 different port (8080 here). Google sign-in needs real OAuth clients, also
 locally (step 1, one time).
 
@@ -733,8 +736,8 @@ locally (step 1, one time).
    `http://localhost:8080/app` and sign in. You make projects and tokens in
    the app (step 3).
 
-3. **Mac app**, in development (quit an installed Scry first, because it
-   uses port 9999). After you sign in, **New project** makes a project. Copy
+3. **Mac app**, in development (quit an installed Scry first: only one copy
+   of the app runs at a time). After you sign in, **New project** makes a project. Copy
    its token.
 
    ```bash

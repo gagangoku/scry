@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, dialog, shell, safeStorage, nativeTheme, utilityProcess } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createLocalServer } = require('./lib/core');
@@ -38,7 +39,10 @@ delete BUILD_INFO.bundlePublicKey;
 
 // The settings of the app.
 const CONFIG = {
-  PORT: 9999,
+  // The preferred port of the local server. When another program uses it,
+  // the app uses the port it used last time, else any free port (see
+  // startLocalServer). SCRY_PORT overrides it during development.
+  PORT: Number(process.env.SCRY_PORT) || 9998,
   HOST: '127.0.0.1',
   DATA_DIR: path.join(os.homedir(), '.jsonl-sessions'),
   SEARCH_DIRS: [path.join(os.homedir(), '.jsonl-sessions')],
@@ -81,10 +85,61 @@ let cloud = null;
 let index = null;
 
 // The window shows the local server of the app (lib/core.js). Thus
-// http://127.0.0.1:9999/app also works in a browser while the app runs. The
-// local server listens on 127.0.0.1 only and has no sign-in. The scry server
-// (server/) is a different server: the app syncs from it.
-const UI_URL = `http://${CONFIG.HOST}:${CONFIG.PORT}/app`;
+// http://127.0.0.1:9998/app (or the port in the log, when 9998 was taken)
+// also works in a browser while the app runs. The local server listens on
+// 127.0.0.1 only and has no sign-in. The scry server (server/) is a different
+// server: the app syncs from it. Set when the local server is up.
+let UI_URL = `http://${CONFIG.HOST}:${CONFIG.PORT}/app`;
+
+// Only one copy of the app runs: a second launch shows the window of the
+// first. (Before the local server could take any free port, the busy port
+// stopped a second copy; two copies would both sync the same folders.)
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  console.log('scry: another copy of Scry is running, showing its window');
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!app.isReady()) return;
+    const win = BrowserWindow.getAllWindows()[0] || createWindow();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+}
+
+// Starts the local server. It tries the preferred port (CONFIG.PORT), then
+// the port it used last time (saved in portFile), then any free port, and
+// saves a fallback port so that the next launch tries it again. The page
+// keeps its settings (theme, project...) in localStorage, which belongs to
+// one origin (host and port): a port that stays the same keeps them.
+async function startLocalServer(opts, portFile) {
+  let saved = null;
+  try {
+    saved = Number(fs.readFileSync(portFile, 'utf8').trim()) || null;
+  } catch (_) { /* no saved port */ }
+  const ports = [...new Set([CONFIG.PORT, saved, 0].filter((p) => p !== null))];
+  let lastErr = null;
+  for (const port of ports) {
+    try {
+      const server = await createLocalServer({ ...opts, port });
+      const actual = server.address().port;
+      if (actual !== CONFIG.PORT) {
+        console.log(`scry: port ${CONFIG.PORT} is in use, the local server uses port ${actual}`);
+        if (actual !== saved) {
+          try { fs.writeFileSync(portFile, `${actual}\n`); } catch (err) {
+            console.error(`scry: could not save the local server port: ${err.message}`);
+          }
+        }
+      }
+      return server;
+    } catch (err) {
+      if (err.code !== 'EADDRINUSE' && err.code !== 'EACCES') throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
 
 // Shown while the app starts. Startup can take a while: reading the device
 // token from the Keychain blocks this process, and after each update macOS
@@ -201,6 +256,7 @@ function setAppMenu() {
 }
 
 app.whenReady().then(async () => {
+  if (!gotLock) return;
   setAppMenu();
   const short = BUILD_INFO.commit ? BUILD_INFO.commit.slice(0, 7) : 'local';
   app.setAboutPanelOptions({
@@ -279,9 +335,8 @@ app.whenReady().then(async () => {
     onSignIn: () => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true }); },
   });
   try {
-    await createLocalServer({
+    const server = await startLocalServer({
       dataDir: CONFIG.DATA_DIR,
-      port: CONFIG.PORT,
       host: CONFIG.HOST,
       uiFile: path.join(__dirname, 'public', 'app.html'),
       publicDir: path.join(__dirname, 'public'),
@@ -291,14 +346,11 @@ app.whenReady().then(async () => {
       buildInfo: BUILD_INFO,
       index,
       cloud,
-    });
+    }, path.join(appDir, 'local-port'));
+    UI_URL = `http://${CONFIG.HOST}:${server.address().port}/app`;
+    console.log(`scry: local server at ${UI_URL}`);
   } catch (err) {
-    dialog.showErrorBox(
-      'Scry could not start',
-      err.code === 'EADDRINUSE'
-        ? `Port ${CONFIG.PORT} is already in use (is Scry already running?).`
-        : err.message
-    );
+    dialog.showErrorBox('Scry could not start', `The local server could not start: ${err.message}`);
     app.quit();
     return;
   }
