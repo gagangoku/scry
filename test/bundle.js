@@ -176,6 +176,13 @@ async function until(fn, what, ms = 5000) {
   assert.strictEqual(choose().version, '1.3.0');
   assert.strictEqual(choose().version, '1.2.0', 'gave up on 1.3.0 after two failed starts');
   assert.deepStrictEqual(b.readState(bundlesDir).bad, ['1.3.0']);
+  assert.match(b.badReason(bundlesDir, '1.3.0'), /without coming up/);
+  // A bad bundle is not downloaded again: a restart would run the old code.
+  await assert.rejects(b.installBundle({ ...cfg, manifest: { ...v3.manifest, url: `http://127.0.0.1:${srv3.address().port}/v3.tgz` } }), /did not run on this Mac/);
+  const ucBad = new UpdateChecker({ serverUrl: 'http://127.0.0.1:1', version: '1.2.0', bundleConfig: { dir: bundlesDir, publicKey: key.pub, shell } });
+  ucBad.apply({ minimum: '1.0.0', latest: '1.3.0', bundle: { ...v3.manifest, url: 'https://x/v3.tgz' } });
+  assert.strictEqual(ucBad.status.hot.state, 'incompatible', 'a bad bundle is never offered as ready');
+  assert.match(ucBad.status.hot.error, /did not run on this Mac/);
   b.markHealthy(bundlesDir, '1.2.0');
   assert.strictEqual(b.readState(bundlesDir).booting, null);
   assert.strictEqual(choose().version, '1.2.0');
