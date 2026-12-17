@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    body { width: 300px; box-sizing: border-box; padding: 14px; }
+    table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+    td { padding: 4px 0; }
+    td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); }
+    #error { margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <header><div class="orb"></div><h1 style="font-size:16px">Scry</h1><span id="state" class="status" style="margin-left:auto"></span></header>
+  <table id="counts"></table>
+  <div id="error" class="status err" hidden></div>
+  <div class="row">
+    <button id="retry" hidden>Retry now</button>
+    <button id="settings">Settings</button>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
