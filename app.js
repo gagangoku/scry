@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 const { createLocalServer } = require('./lib/core');
 const { defaultLocalProjects } = require('./lib/agents');
+const claudeChat = require('./lib/claude-chat');
 const { loadBuildInfo, reportedVersion } = require('./lib/build-info');
 const { IndexClient } = require('./lib/index-client');
 const { GoogleOAuth } = require('./lib/google-oauth');
@@ -51,7 +52,9 @@ const CONFIG = {
   // (~/.codex, or CODEX_HOME) and antigravity-local (~/.gemini/antigravity).
   // You can open and search them like synced projects. Each is a source
   // { dir, agent }; lib/agents.js knows the layout and format of each agent.
-  LOCAL_PROJECTS: defaultLocalProjects(os.homedir(), process.env),
+  // claude-chat-local shows the chats of the Claude app: lib/claude-chat.js
+  // copies them from the app's cache to CLAUDE_CHAT_DIR (see syncClaudeChats).
+  LOCAL_PROJECTS: defaultLocalProjects(os.homedir(), process.env, { claudeChatDir: path.join(app.getPath('userData'), 'claude-chat') }),
   MAX_RESULTS: 200,
   // The scry server that the app syncs from, and the Google OAuth client
   // ("Desktop app" type) for sign-in and Drive backup. The build workflow
@@ -363,12 +366,32 @@ app.whenReady().then(async () => {
   if (SHELL) SHELL.markHealthy();
 
   // Start sync in the background, and index the files that are on disk.
+  // Claude app chats are copied from the app's cache first.
   cloud.start();
-  index.update();
+  syncClaudeChats().finally(() => index.update());
   // The agents add to their session folders all the time. Update the index
   // every minute.
-  setInterval(() => index.update(), 60 * 1000);
+  setInterval(() => syncClaudeChats().finally(() => index.update()), 60 * 1000);
 });
+
+// Copies the chats of the Claude app (from its IndexedDB cache) to the
+// claude-chat-local folder. It runs in a worker thread and does nothing when
+// the app's cache did not change. Errors are logged, never thrown.
+let claudeChatRun = null;
+function syncClaudeChats() {
+  const src = CONFIG.LOCAL_PROJECTS['claude-chat-local'];
+  if (!src) return Promise.resolve();
+  if (claudeChatRun) return claudeChatRun;
+  claudeChatRun = claudeChat.syncInWorker({ outDir: src.dir, home: os.homedir(), env: { SCRY_CLAUDE_APP_DIR: process.env.SCRY_CLAUDE_APP_DIR } })
+    .then((r) => {
+      if (r.skipped) return;
+      console.log(`scry: claude chats: ${r.conversations} in the Claude app's cache (${r.roots.length} database(s)), ${r.written} updated`);
+      for (const e of r.errors.slice(0, 5)) console.error(`scry: claude chats: ${e}`);
+    })
+    .catch((err) => console.error(`scry: claude chats: ${err.message}`))
+    .finally(() => { claudeChatRun = null; });
+  return claudeChatRun;
+}
 
 // On macOS the app continues to run (and sync) when all windows are closed.
 // Click the Dock icon to open the window again.
