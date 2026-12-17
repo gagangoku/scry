@@ -419,7 +419,14 @@ workflow, in place of `mac.identity: "-"`.
     looked at. Scry keeps a file after the app drops the conversation from
     its cache, and does not replace it with a shorter copy. A chat that was
     never opened in the Claude app on this Mac (only in a browser or on
-    another device) is not in the cache. `SCRY_CLAUDE_APP_DIR` changes the
+    another device) is not in the cache. To add one, open it once in the
+    Claude app: Scry finds it in the next minute. The cache can have a
+    conversation without its name (`"name":""` in the first line); then the
+    session does not get its Claude title. To check that a chat is found,
+    search for a word of it in all projects (or
+    `curl 'http://127.0.0.1:<port>/search?q=<word>&chat=1'`, port from
+    `scry: local server at ...` in the log): a match in
+    `claude-chat-local` is the chat. `SCRY_CLAUDE_APP_DIR` changes the
     app's folder. The cache format is not documented and can change with an
     app update: if chats are missing, run
     `node scripts/claude-chat-inspect.js` on the Mac. It prints what it
