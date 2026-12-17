@@ -387,6 +387,14 @@
     body.transcript-normal .thread .msg.quiet:not(.reveal) { display: none; }
     body.transcript-normal .thread .reveal details.thinking,
     body.transcript-normal .thread .reveal details.tool { display: block; }
+    /* Tagged blocks the agent's harness writes into a prompt (<system-reminder>,
+       <ide_opened_file>, ...) and titles with or without them: normal mode shows
+       only what the person wrote. */
+    body.transcript-normal .sys-tag,
+    body.transcript-normal .t-raw,
+    body:not(.transcript-normal) .t-plain { display: none; }
+    body.transcript-normal .thread .reveal .sys-tag { display: inline; }
+    body.transcript-normal .thread .reveal .bubble.sys-tag { display: block; }
     /* Analytics */
     .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
@@ -834,8 +842,8 @@
       confirmDialog({
         title: archive ? 'Archive this session?' : 'Unarchive this session?',
         body: archive
-          ? [el('p', {}, el('b', {}, s.title || s.id)), 'It is hidden from the session list and from search. Nothing is deleted: find it under Archived in the sidebar, and unarchive it any time.']
-          : [el('p', {}, el('b', {}, s.title || s.id)), 'It shows in the session list and in search again.'],
+          ? [el('p', {}, el('b', {}, titleNode(s, s.id))), 'It is hidden from the session list and from search. Nothing is deleted: find it under Archived in the sidebar, and unarchive it any time.']
+          : [el('p', {}, el('b', {}, titleNode(s, s.id))), 'It shows in the session list and in search again.'],
         action: archive ? 'Archive' : 'Unarchive',
         run: async () => {
           const r = await scry.archive(s.project, s.id, archive);
@@ -1075,7 +1083,7 @@
           title: `${s.id}\nCreated ${fmtFull(s.createdAt)}\nUpdated ${fmtFull(s.updatedAt)}${s.archivedAt ? `\nArchived ${fmtFull(s.archivedAt)}` : ''}`,
           onclick: () => openSession(s.project, s.id),
         },
-          el('div', { className: 'title' }, s.title || s.id),
+          el('div', { className: 'title' }, titleNode(s, s.id)),
           el('div', { className: 'id mono' }, showProject ? [projectChip(s.project), ' '] : null, s.title ? s.id : ''),
           s.origin ? el('div', { className: 'origin-row' }, originChips(s.origin, false)) : null,
           (s.repos && s.repos.length) ? el('div', { className: 'repos' }, s.repos.map((r) => repoChip(r, false))) : null,
@@ -1804,12 +1812,50 @@
       }));
     }
 
+    // Blocks that the agent's harness, not the person, writes into a prompt.
+    // Only names with a '-' or '_' count, so HTML a person types is kept.
+    // lib/core.js has the same pattern.
+    const SYSTEM_TAG_RE = /<([a-z][a-z0-9]*[-_][a-z0-9_-]*)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/gi;
+    // The text of a prompt as nodes, each tagged block (with the blank space
+    // that separates it from the rest) in a .sys-tag span that normal mode
+    // hides. own: whether anything is left once those are hidden.
+    function promptNodes(text) {
+      const nodes = [];
+      let last = 0;
+      for (const m of text.matchAll(SYSTEM_TAG_RE)) {
+        let start = m.index;
+        let end = m.index + m[0].length;
+        end += text.slice(end).match(/^\s*/)[0].length;
+        // Before it: the person's text, or space that goes with the block. At
+        // the end of the prompt, the space before the block goes with it too.
+        const before = text.slice(last, start);
+        const keep = !before.trim() ? '' : end === text.length ? before.replace(/\s+$/, '') : before;
+        if (keep) nodes.push(keep);
+        start = last + keep.length;
+        nodes.push(el('span', { className: 'sys-tag' }, text.slice(start, end)));
+        last = end;
+      }
+      if (last < text.length) nodes.push(text.slice(last));
+      return { nodes, own: nodes.some((n) => typeof n === 'string') || !text };
+    }
+    // A session's title: without the harness's tagged blocks in normal mode,
+    // as written in verbose mode.
+    function titleNode(s, fallback) {
+      const raw = s.title || fallback;
+      const plain = typeof s.plainTitle === 'string' ? (s.plainTitle || fallback) : raw;
+      if (plain === raw) return raw;
+      return [el('span', { className: 't-plain' }, plain), el('span', { className: 't-raw' }, raw)];
+    }
+
     function userMsg(text, ts, line, media = []) {
-      return el('div', { className: 'msg user', dataset: { line } },
+      const p = promptNodes(text || '');
+      // Quiet: only tagged blocks, which normal mode hides.
+      const quiet = !p.own && !media.length;
+      return el('div', { className: 'msg user' + (quiet ? ' quiet' : ''), dataset: { line } },
         el('div', { className: 'avatar' }, 'You'),
         el('div', { className: 'stack' },
           mediaNode(media),
-          text || !media.length ? el('div', { className: 'bubble' }, text) : null,
+          text || !media.length ? el('div', { className: 'bubble' + (p.own ? '' : ' sys-tag') }, p.nodes) : null,
           ts ? el('div', { className: 'meta', title: fmtFull(ts) }, fmtTime(ts)) : null,
         ));
     }
@@ -1984,7 +2030,7 @@
       content.append(el('div', { className: 'chat-head' },
         backBtn,
         el('div', { className: 'info' },
-          el('h1', { title: s.title || s.id }, s.title || s.id),
+          el('h1', { title: s.plainTitle || s.title || s.id }, titleNode(s, s.id)),
           el('div', { className: 'sub' },
             projectChip(s.project),
             s.archivedAt ? el('span', { className: 'chip warn', title: `Archived ${fmtFull(s.archivedAt)}` }, 'Archived') : null,
@@ -2350,7 +2396,7 @@
             el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
             el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
           ),
-          el('div', { className: 'title' }, h.title || h.session),
+          el('div', { className: 'title' }, titleNode(h, h.session)),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
               el('span', { className: 'speaker' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
