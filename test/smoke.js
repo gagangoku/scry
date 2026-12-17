@@ -85,6 +85,27 @@ function append(dataDir, project, id, text) {
   const bigSess = await readSession({ dataDir: imgDir, project: 'i', id: 'big' });
   assert.strictEqual(bigSess.lines[0].data.attachments[0].data.length, 400 * 1024);
 
+  // Titles without the harness's tagged blocks (<local-command-caveat>,
+  // <ide_opened_file>, ...): plainTitle skips prompts that are only such
+  // blocks. HTML a person types is kept.
+  const tagDir = path.join(tmp, 'tag-data');
+  fs.mkdirSync(path.join(tagDir, 't'), { recursive: true });
+  const u = (content) => JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
+  fs.writeFileSync(path.join(tagDir, 't', 'caveat.jsonl'),
+    u('<local-command-caveat>Caveat: do not respond.</local-command-caveat>')
+    + u('<command-name>/plugin</command-name>\n<command-args>add x</command-args>')
+    + u('can you check the waf?'));
+  fs.writeFileSync(path.join(tagDir, 't', 'ide.jsonl'),
+    u([{ type: 'text', text: '<ide_opened_file>The user opened a.yml</ide_opened_file>' }, { type: 'text', text: 'Use roles\ninstead' }]));
+  fs.writeFileSync(path.join(tagDir, 't', 'html.jsonl'), u('why is <div>x</div> wide'));
+  fs.writeFileSync(path.join(tagDir, 't', 'only.jsonl'), u('<system-reminder>r</system-reminder>'));
+  const tags = Object.fromEntries(listSessions({ dataDir: tagDir, project: 't' }).map((x) => [x.id, x]));
+  assert.strictEqual(tags.caveat.title, '<local-command-caveat>Caveat: do not respond.</local-command-caveat>');
+  assert.strictEqual(tags.caveat.plainTitle, 'can you check the waf?');
+  assert.strictEqual(tags.ide.plainTitle, 'Use roles instead');
+  assert.strictEqual(tags.html.plainTitle, 'why is <div>x</div> wide');
+  assert.strictEqual(tags.only.plainTitle, '');
+
   // Git repos: from the plugin's `repos` field (validated), and for local
   // transcripts from <cwd>/.git/config's origin plus the line's gitBranch
   fs.writeFileSync(path.join(webDir, 'w', 'session_01Repo.jsonl'),
