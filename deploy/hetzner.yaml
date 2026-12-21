@@ -57,6 +57,7 @@
 #   kubectl apply -f deploy/cluster-issuer.yaml
 #   kubectl apply -f deploy/hetzner.yaml
 #   kubectl apply -f deploy/scry-ingress.yaml
+#   kubectl apply -f deploy/use-scry-ingress.yaml   (use-scry.com, redirects)
 #   kubectl apply -f deploy/backup-gcs.yaml
 #   (Keel deploys each new :latest that CI pushes)
 #

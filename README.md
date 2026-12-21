@@ -415,6 +415,30 @@ workflow, in place of `mac.identity: "-"`.
     `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl`
     (or `transcript.jsonl`), with the title from
     `annotations/<id>.pbtxt`. (`SCRY_ANTIGRAVITY_DIR` changes the folder.)
+  - **claude-chat-local**: chats in the Claude app (Chat, not Claude Code).
+    The app keeps them on Anthropic's servers and caches the conversations
+    you open in its IndexedDB, in
+    `~/Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.{leveldb,blob}`
+    (and `Partitions/*/IndexedDB/`). Every minute, if those files changed,
+    Scry reads them in a worker thread ([`lib/claude-chat.js`](lib/claude-chat.js))
+    and writes each conversation it finds to
+    `~/Library/Application Support/Scry/claude-chat/<uuid>.jsonl`. Its title
+    is the conversation's name in Claude, and it shows the branch you last
+    looked at. Scry keeps a file after the app drops the conversation from
+    its cache, and does not replace it with a shorter copy. A chat that was
+    never opened in the Claude app on this Mac (only in a browser or on
+    another device) is not in the cache. To add one, open it once in the
+    Claude app: Scry finds it in the next minute. The cache can have a
+    conversation without its name (`"name":""` in the first line); then the
+    session does not get its Claude title. To check that a chat is found,
+    search for a word of it in all projects (or
+    `curl 'http://127.0.0.1:<port>/search?q=<word>&chat=1'`, port from
+    `scry: local server at ...` in the log): a match in
+    `claude-chat-local` is the chat. `SCRY_CLAUDE_APP_DIR` changes the
+    app's folder. The cache format is not documented and can change with an
+    app update: if chats are missing, run
+    `node scripts/claude-chat-inspect.js` on the Mac. It prints what it
+    finds (key names and counts, no chat text).
 - **Origin** of each session, as chips in the sidebar and the session header:
   the agent (a dot in the color of its model vendor), the client, the
   environment and the model, for example *Codex · App · Local ·
@@ -554,6 +578,8 @@ one new adapter.
 | `claude-code` | Anthropic | `~/.claude/projects` | Claude Code transcript; chat-logger lines (synced) |
 | `codex` | OpenAI | `~/.codex` (`sessions/`, `archived_sessions/`) | Codex rollout: `session_meta`, `turn_context`, `response_item`, `event_msg` |
 | `antigravity` | Google | `~/.gemini/antigravity` (`brain/<id>/…`) | Antigravity steps: `USER_INPUT`, `PLANNER_RESPONSE`, ... |
+| `claude-chat` | Anthropic | Scry's copy of the Claude app's cache (see **claude-chat-local**) | A `claude-chat` line (uuid, name, model, project), then canonical messages |
+| `claude.ai`, `chatgpt`, `gemini` | Anthropic, OpenAI, Google | none: synced from the [Chrome extension](chrome-extension/README.md) | chat-logger lines with `source` and `web_url`; read by the `claude-code` adapter, which gives them their site as origin |
 
 An adapter knows:
 
@@ -588,7 +614,16 @@ and label to `AGENTS` in `public/app.html`.
 
 Only Claude Code sessions sync through the scry server today (with the
 plugin). Codex and Antigravity sessions are read from the folders on the
-Mac.
+Mac, and Claude chats from the Claude app's cache on the Mac.
+
+The Claude app's cache is read with no dependencies: a LevelDB reader
+([`lib/leveldb.js`](lib/leveldb.js): logs, tables, Snappy), Chromium's
+IndexedDB value wrapping (compressed values, blob files) and a V8
+deserializer ([`lib/v8-deserialize.js`](lib/v8-deserialize.js)) that does
+not depend on the V8 version of Scry. It does not rely on the names of the
+app's object stores: it finds arrays of messages (`sender` `human` or
+`assistant`, as in the claude.ai API) anywhere in the decoded values, and
+merges copies of a conversation by its uuid and its message uuids.
 
 ## Plugin
 

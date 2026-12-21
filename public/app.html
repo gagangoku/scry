@@ -198,6 +198,21 @@
       display: inline-flex; flex: none; align-self: flex-start;
       height: 20px; padding: 0 6px; font-size: 13px; line-height: 1; border-radius: 6px;
     }
+    /* Find in the open session (⌘F). */
+    .find-bar {
+      flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 20px;
+      border-bottom: 1px solid var(--border); background: var(--panel);
+    }
+    .find-bar input {
+      flex: 1; max-width: 360px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2);
+    }
+    .find-bar input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(109,140,255,.18); }
+    .find-bar input.none { border-color: rgba(217,83,79,.6); }
+    .find-bar .find-count { font-size: 12px; color: var(--muted); min-width: 70px; font-variant-numeric: tabular-nums; }
+    .find-bar .icon-btn { padding: 3px 8px; }
+    .find-bar .find-hint { font-size: 11.5px; color: var(--faint); margin-left: auto; }
+    ::highlight(scry-find) { background-color: var(--mark); color: inherit; }
+    ::highlight(scry-find-current) { background-color: #ff9632; color: #111; }
     #scroller { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
     .thread { max-width: 920px; margin: 0 auto; padding: 24px 20px 64px; display: flex; flex-direction: column; gap: 14px; }
     .day { align-self: center; font-size: 11.5px; color: var(--faint); background: var(--panel-2); padding: 2px 12px; border-radius: 999px; margin: 8px 0; }
@@ -372,6 +387,14 @@
     body.transcript-normal .thread .msg.quiet:not(.reveal) { display: none; }
     body.transcript-normal .thread .reveal details.thinking,
     body.transcript-normal .thread .reveal details.tool { display: block; }
+    /* Tagged blocks the agent's harness writes into a prompt (<system-reminder>,
+       <ide_opened_file>, ...) and titles with or without them: normal mode shows
+       only what the person wrote. */
+    body.transcript-normal .sys-tag,
+    body.transcript-normal .t-raw,
+    body:not(.transcript-normal) .t-plain { display: none; }
+    body.transcript-normal .thread .reveal .sys-tag { display: inline; }
+    body.transcript-normal .thread .reveal .bubble.sys-tag { display: block; }
     /* Analytics */
     .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
     .tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
@@ -819,8 +842,8 @@
       confirmDialog({
         title: archive ? 'Archive this session?' : 'Unarchive this session?',
         body: archive
-          ? [el('p', {}, el('b', {}, s.title || s.id)), 'It is hidden from the session list and from search. Nothing is deleted: find it under Archived in the sidebar, and unarchive it any time.']
-          : [el('p', {}, el('b', {}, s.title || s.id)), 'It shows in the session list and in search again.'],
+          ? [el('p', {}, el('b', {}, titleNode(s, s.id))), 'It is hidden from the session list and from search. Nothing is deleted: find it under Archived in the sidebar, and unarchive it any time.']
+          : [el('p', {}, el('b', {}, titleNode(s, s.id))), 'It shows in the session list and in search again.'],
         action: archive ? 'Archive' : 'Unarchive',
         run: async () => {
           const r = await scry.archive(s.project, s.id, archive);
@@ -999,6 +1022,7 @@
       'claude-code': { label: 'Claude Code', who: 'Claude', avatar: 'CC' },
       codex: { label: 'Codex', who: 'Codex', avatar: 'CX' },
       antigravity: { label: 'Antigravity', who: 'Gemini', avatar: 'AG' },
+      'claude-chat': { label: 'Claude Chat', who: 'Claude', avatar: 'CH' },
       // Web chats from the Chrome extension
       'claude.ai': { label: 'Claude', who: 'Claude', avatar: 'C', site: 'claude.ai' },
       chatgpt: { label: 'ChatGPT', who: 'ChatGPT', avatar: 'GPT', site: 'chatgpt.com' },
@@ -1064,7 +1088,7 @@
           title: `${s.id}\nCreated ${fmtFull(s.createdAt)}\nUpdated ${fmtFull(s.updatedAt)}${s.archivedAt ? `\nArchived ${fmtFull(s.archivedAt)}` : ''}`,
           onclick: () => openSession(s.project, s.id),
         },
-          el('div', { className: 'title' }, s.title || s.id),
+          el('div', { className: 'title' }, titleNode(s, s.id)),
           el('div', { className: 'id mono' }, showProject ? [projectChip(s.project), ' '] : null, s.title ? s.id : ''),
           s.origin ? el('div', { className: 'origin-row' }, originChips(s.origin, false)) : null,
           (s.repos && s.repos.length) ? el('div', { className: 'repos' }, s.repos.map((r) => repoChip(r, false))) : null,
@@ -1793,12 +1817,50 @@
       }));
     }
 
+    // Blocks that the agent's harness, not the person, writes into a prompt.
+    // Only names with a '-' or '_' count, so HTML a person types is kept.
+    // lib/core.js has the same pattern.
+    const SYSTEM_TAG_RE = /<([a-z][a-z0-9]*[-_][a-z0-9_-]*)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/gi;
+    // The text of a prompt as nodes, each tagged block (with the blank space
+    // that separates it from the rest) in a .sys-tag span that normal mode
+    // hides. own: whether anything is left once those are hidden.
+    function promptNodes(text) {
+      const nodes = [];
+      let last = 0;
+      for (const m of text.matchAll(SYSTEM_TAG_RE)) {
+        let start = m.index;
+        let end = m.index + m[0].length;
+        end += text.slice(end).match(/^\s*/)[0].length;
+        // Before it: the person's text, or space that goes with the block. At
+        // the end of the prompt, the space before the block goes with it too.
+        const before = text.slice(last, start);
+        const keep = !before.trim() ? '' : end === text.length ? before.replace(/\s+$/, '') : before;
+        if (keep) nodes.push(keep);
+        start = last + keep.length;
+        nodes.push(el('span', { className: 'sys-tag' }, text.slice(start, end)));
+        last = end;
+      }
+      if (last < text.length) nodes.push(text.slice(last));
+      return { nodes, own: nodes.some((n) => typeof n === 'string') || !text };
+    }
+    // A session's title: without the harness's tagged blocks in normal mode,
+    // as written in verbose mode.
+    function titleNode(s, fallback) {
+      const raw = s.title || fallback;
+      const plain = typeof s.plainTitle === 'string' ? (s.plainTitle || fallback) : raw;
+      if (plain === raw) return raw;
+      return [el('span', { className: 't-plain' }, plain), el('span', { className: 't-raw' }, raw)];
+    }
+
     function userMsg(text, ts, line, media = []) {
-      return el('div', { className: 'msg user', dataset: { line } },
+      const p = promptNodes(text || '');
+      // Quiet: only tagged blocks, which normal mode hides.
+      const quiet = !p.own && !media.length;
+      return el('div', { className: 'msg user' + (quiet ? ' quiet' : ''), dataset: { line } },
         el('div', { className: 'avatar' }, 'You'),
         el('div', { className: 'stack' },
           mediaNode(media),
-          text || !media.length ? el('div', { className: 'bubble' }, text) : null,
+          text || !media.length ? el('div', { className: 'bubble' + (p.own ? '' : ' sys-tag') }, p.nodes) : null,
           ts ? el('div', { className: 'meta', title: fmtFull(ts) }, fmtTime(ts)) : null,
         ));
     }
@@ -1909,6 +1971,7 @@
       v.updatedEl.replaceChildren('Updated ', fmtRel(s.updatedAt));
       v.updatedEl.title = fmtFull(s.updatedAt);
       if (atBottom) v.scroller.scrollTop = v.scroller.scrollHeight;
+      if (v.find) v.find.refresh();
     }
 
     async function showSession(project, id, highlightLine, fromSearch = null) {
@@ -1966,12 +2029,16 @@
         title: s.archivedAt ? 'Show this session in the list and in search again' : 'Hide this session from the list and from search',
         onclick: () => archiveDialog(s),
       }, s.archivedAt ? 'Unarchive' : 'Archive');
+      const findBtn = el('button', {
+        className: 'icon-btn', type: 'button', title: 'Find in this session (⌘F)',
+        onclick: () => openView && openView.find && openView.find.open(),
+      }, 'Find');
       const updatedEl = el('span', { title: fmtFull(s.updatedAt) }, 'Updated ', fmtRel(s.updatedAt));
       const countEl = el('span', {}, `${s.lines.length} entries`);
       content.append(el('div', { className: 'chat-head' },
         backBtn,
         el('div', { className: 'info' },
-          el('h1', { title: s.title || s.id }, s.title || s.id),
+          el('h1', { title: s.plainTitle || s.title || s.id }, titleNode(s, s.id)),
           el('div', { className: 'sub' },
             projectChip(s.project),
             s.archivedAt ? el('span', { className: 'chip warn', title: `Archived ${fmtFull(s.archivedAt)}` }, 'Archived') : null,
@@ -1983,6 +2050,7 @@
             countEl,
           ),
         ),
+        findBtn,
         webBtn,
         archiveBtn,
         copyBtn,
@@ -2001,9 +2069,11 @@
       }
       if (!s.lines.length) thread.append(el('div', { className: 'placeholder', id: 'empty-session' }, 'This session is empty.'));
       const scroller = el('div', { id: 'scroller' }, thread);
-      content.append(scroller);
       // For the 5-second refresh: the shown lines, so only new lines are added.
       openView = { project, id, thread, scroller, updatedEl, countEl, count: s.lines.length, lastLine: s.totalLines || 0, lastDay, seq };
+      clearFindHighlights();
+      openView.find = makeFindBar(openView);
+      content.append(openView.find.bar, scroller);
 
       requestAnimationFrame(() => {
         // A hit can be on a line that the viewer hides (for example context
@@ -2019,11 +2089,197 @@
           target.scrollIntoView({ block: 'center' });
           target.classList.add('highlight');
           setTimeout(() => target.classList.remove('highlight'), 2500);
+          // From exact search: find the query in the session, from the hit on,
+          // so ↩ steps through its other places.
+          if (fromSearch && fromSearch.m === 'exact' && fromSearch.q && openView && openView.seq === seq) {
+            const anchor = document.createRange();
+            anchor.setStartBefore(target);
+            openView.find.open(fromSearch.q, { anchor, scroll: false });
+            openView.find.input.blur();
+          }
         } else {
           scroller.scrollTop = scroller.scrollHeight;
         }
         scroller.style.scrollBehavior = '';
       });
+    }
+
+    // ---------- find in the open session (⌘F) ----------
+    // Finds text (case-insensitive) in what the session view shows: in normal
+    // transcript mode, prompts and answers; in verbose mode, also thinking and
+    // tool blocks (a closed block opens when its match is the current one).
+    // Matches are painted with the CSS Custom Highlight API, so the rendered
+    // transcript is not changed.
+    const hasHighlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function';
+    function clearFindHighlights() {
+      if (!hasHighlights) return;
+      CSS.highlights.delete('scry-find');
+      CSS.highlights.delete('scry-find-current');
+    }
+    // The outermost closed <details> around a node, if any.
+    function closedDetailsOf(node) {
+      let closed = null;
+      for (let d = node.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+        if (!d.open) closed = d;
+      }
+      return closed;
+    }
+    function isShown(elm) {
+      return elm.checkVisibility ? elm.checkVisibility() : !!(elm.offsetParent || elm.getClientRects().length);
+    }
+    function findMatches(thread, query) {
+      const q = query.toLowerCase();
+      const out = [];
+      if (!q) return out;
+      const shown = new Map();
+      for (const row of thread.children) {
+        if (!isShown(row)) continue;
+        // The row's text nodes, joined, so a match can span inline formatting.
+        const nodes = [];
+        let text = '';
+        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+          const p = t.parentElement;
+          if (!p || !t.data || p.closest('.avatar')) continue;
+          let ok = shown.get(p);
+          if (ok === undefined) { ok = isShown(closedDetailsOf(p) || p); shown.set(p, ok); }
+          if (!ok) continue;
+          nodes.push({ t, start: text.length });
+          text += t.data;
+        }
+        const lower = text.toLowerCase();
+        // Maps an offset in the joined text to its node and offset there.
+        let ni = 0;
+        const at = (off, end) => {
+          while (ni < nodes.length - 1 && (end ? nodes[ni + 1].start < off : nodes[ni + 1].start <= off)) ni++;
+          return [nodes[ni].t, off - nodes[ni].start];
+        };
+        for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, i + q.length)) {
+          const range = document.createRange();
+          range.setStart(...at(i, false));
+          range.setEnd(...at(i + q.length, true));
+          out.push(range);
+        }
+      }
+      return out;
+    }
+    // Scrolls a range into view: inside scrolled blocks (such as a long
+    // tool result) and then in the transcript.
+    function scrollRangeIntoView(range, scroller) {
+      for (let e = range.startContainer.parentElement; e; e = e.parentElement) {
+        const isScroller = e === scroller;
+        const cs = getComputedStyle(e);
+        const scrollsY = isScroller || (e.scrollHeight > e.clientHeight && /auto|scroll/.test(cs.overflowY));
+        const scrollsX = e.scrollWidth > e.clientWidth && /auto|scroll/.test(cs.overflowX);
+        if (scrollsY || scrollsX) {
+          const r = range.getBoundingClientRect();
+          const c = e.getBoundingClientRect();
+          if (scrollsY && (r.top < c.top + 40 || r.bottom > c.bottom - 40)) {
+            e.scrollTop += r.top - c.top - (e.clientHeight - r.height) / 2;
+          }
+          if (scrollsX && (r.left < c.left || r.right > c.right)) {
+            e.scrollLeft += r.left - c.left - (e.clientWidth - r.width) / 2;
+          }
+        }
+        if (isScroller) break;
+      }
+    }
+
+    // The find bar of a session view. The view's object gets .find.
+    function makeFindBar(view) {
+      const input = el('input', {
+        type: 'text', placeholder: 'Find in this session…', autocomplete: 'off', spellcheck: false,
+        ariaLabel: 'Find in this session',
+      });
+      const countEl = el('span', { className: 'find-count', ariaLive: 'polite' });
+      const prevBtn = el('button', { className: 'icon-btn', type: 'button', title: 'Previous match (⇧↩ or ⇧⌘G)', ariaLabel: 'Previous match' }, '↑');
+      const nextBtn = el('button', { className: 'icon-btn', type: 'button', title: 'Next match (↩ or ⌘G)', ariaLabel: 'Next match' }, '↓');
+      const closeBtn = el('button', { className: 'icon-btn', type: 'button', title: 'Close (Esc)', ariaLabel: 'Close find' }, '✕');
+      const hint = el('span', { className: 'find-hint' });
+      const bar = el('div', { className: 'find-bar', role: 'search', hidden: true }, input, countEl, prevBtn, nextBtn, closeBtn, hint);
+      const f = { bar, input, matches: [], idx: -1, query: '', timer: null };
+
+      function paint() {
+        const n = f.matches.length;
+        countEl.textContent = !f.query ? '' : n ? `${f.idx + 1} of ${n}` : 'No matches';
+        input.classList.toggle('none', !!f.query && !n);
+        prevBtn.disabled = nextBtn.disabled = n < 2;
+        hint.textContent = f.query && currentTranscript() === 'normal' ? 'Thinking and tools are hidden: switch to Verbose to find in them' : '';
+        if (!hasHighlights) return;
+        const cur = f.matches[f.idx];
+        CSS.highlights.set('scry-find', new Highlight(...f.matches.filter((r) => r !== cur)));
+        if (cur) CSS.highlights.set('scry-find-current', new Highlight(cur)); else CSS.highlights.delete('scry-find-current');
+      }
+      function go(i, scroll = true) {
+        const n = f.matches.length;
+        if (!n) { f.idx = -1; paint(); return; }
+        f.idx = ((i % n) + n) % n;
+        const r = f.matches[f.idx];
+        // A match in a closed thinking or tool block: open the block.
+        const p = r.startContainer.parentElement;
+        for (let d = p && p.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+        paint();
+        if (scroll) {
+          view.scroller.style.scrollBehavior = 'auto';
+          scrollRangeIntoView(r, view.scroller);
+          view.scroller.style.scrollBehavior = '';
+        }
+      }
+      // Finds the query again. The current match becomes the first one at or
+      // after `anchor` (a Range), or else the first one at or below the top of
+      // the transcript's visible area.
+      function run({ anchor = null, scroll = true } = {}) {
+        f.query = input.value;
+        f.matches = findMatches(view.thread, f.query);
+        if (!f.matches.length) { go(-1, false); return; }
+        let i;
+        if (anchor) {
+          i = f.matches.findIndex((r) => r.compareBoundaryPoints(Range.START_TO_START, anchor) >= 0);
+        } else {
+          const top = view.scroller.getBoundingClientRect().top;
+          i = f.matches.findIndex((r) => {
+            const rect = r.getBoundingClientRect();
+            return rect.height ? rect.bottom >= top : r.startContainer.parentElement.getBoundingClientRect().bottom >= top;
+          });
+        }
+        go(i < 0 ? 0 : i, scroll);
+      }
+      f.next = () => { if (f.query !== input.value) run(); else go(f.idx + 1); };
+      f.prev = () => { if (f.query !== input.value) run(); else go(f.idx - 1); };
+      f.open = (text, opts = {}) => {
+        bar.hidden = false;
+        if (text != null && text !== input.value) { input.value = text; run(opts); }
+        else if (input.value) run({ anchor: f.matches[f.idx] || null, scroll: false });
+        input.focus();
+        input.select();
+      };
+      f.close = () => {
+        bar.hidden = true;
+        clearTimeout(f.timer);
+        f.matches = [];
+        f.idx = -1;
+        clearFindHighlights();
+        input.blur();
+      };
+      // After new lines are added or the transcript mode changes: keep the
+      // current match, and do not scroll.
+      f.refresh = () => {
+        if (bar.hidden || !f.query) return;
+        run({ anchor: f.matches[f.idx] || null, scroll: false });
+      };
+
+      input.addEventListener('input', () => {
+        clearTimeout(f.timer);
+        f.timer = setTimeout(() => run(), 120);
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); clearTimeout(f.timer); e.shiftKey ? f.prev() : f.next(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); f.close(); }
+      });
+      prevBtn.addEventListener('click', () => f.prev());
+      nextBtn.addEventListener('click', () => f.next());
+      closeBtn.addEventListener('click', () => f.close());
+      return f;
     }
 
     // ---------- search ----------
@@ -2148,7 +2404,7 @@
             el('span', { className: 'when' }, fmtSpan(h.activeFrom, h.activeTo)),
             el('span', { className: 'fit' }, el('i', { style: `width:${Math.round(100 * Math.min(1, h.score / top))}%` })),
           ),
-          el('div', { className: 'title' }, h.title || h.session),
+          el('div', { className: 'title' }, titleNode(h, h.session)),
           h.snippet && h.snippet !== h.title
             ? el('div', { className: 'snippet' },
               el('span', { className: 'speaker' }, h.snippetKind === 'p' ? 'You:' : h.snippetKind === 's' ? 'Summary:' : agentInfo(h.origin).who + ':'),
@@ -2227,6 +2483,22 @@
       if (h.has('q')) showSearch(h.get('q'));
     });
     document.addEventListener('keydown', (e) => {
+      // ⌘F (Ctrl+F): find in the open session. ⌘G / ⇧⌘G: next / previous match.
+      const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+      const f = openView && openView.find && document.body.contains(openView.find.bar) ? openView.find : null;
+      if (mod && f && e.key.toLowerCase() === 'f' && !e.shiftKey && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        f.open();
+        return;
+      }
+      if (mod && f && e.key.toLowerCase() === 'g' && !f.bar.hidden) {
+        e.preventDefault();
+        e.shiftKey ? f.prev() : f.next();
+        return;
+      }
+      if (e.key === 'Escape' && f && !f.bar.hidden && !document.querySelector('dialog[open]') && document.activeElement === document.body) {
+        f.close();
+      }
       if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
         e.preventDefault();
         qInput.focus();
@@ -2342,6 +2614,7 @@
         const changed = b.dataset.transcriptChoice !== currentTranscript();
         store.set('scry.transcript', b.dataset.transcriptChoice);
         applyTranscript(b.dataset.transcriptChoice);
+        if (changed && openView && openView.find) openView.find.refresh();
         // The results of an open search depend on the mode.
         if (changed && new URLSearchParams(location.hash.slice(1)).has('q')) route();
       });

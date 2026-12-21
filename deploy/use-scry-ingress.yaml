@@ -1,0 +1,57 @@
+# https://use-scry.com (and www.use-scry.com), a second address that is easy
+# to share. It redirects permanently to the same path on https://usescry.com.
+# The site is not served on this host itself: Google sign-in accepts only the
+# registered origin (https://usescry.com) and the session cookie is for one
+# host (see deploy/scry-ingress.yaml).
+# This is a separate Ingress with its own certificate (use-scry-tls), so a
+# failed certificate for these names cannot affect usescry.com.
+# Needs DNS A records for use-scry.com and www.use-scry.com pointing at the
+# cluster, like usescry.com. Apply with:
+#   kubectl apply -f deploy/use-scry-ingress.yaml
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-use-scry
+  namespace: default
+spec:
+  redirectRegex:
+    regex: ^https?://(www\.)?use-scry\.com/(.*)
+    replacement: https://usescry.com/${2}
+    permanent: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: use-scry-ingress
+  namespace: default
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.middlewares: default-redirect-use-scry@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - use-scry.com
+        - www.use-scry.com
+      secretName: use-scry-tls
+  rules:
+    - host: use-scry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
+    - host: www.use-scry.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: scry
+                port:
+                  number: 9999
